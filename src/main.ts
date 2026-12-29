@@ -86,6 +86,7 @@ function launch() {
   boat = new Boat(undefined, design);
   depart(boat, PORTS[career.port], env);
   hold = null;
+  $('chart').classList.remove('big');
   wake.clear();
   if (!plan.open) camYaw = boat.heading;
 }
@@ -219,7 +220,9 @@ const press: Record<string, () => void> = {
     boat.jib.reef = up ? 0 : boat.jib.reefs.length - 1;
   },
   KeyC: () => { view = (view + 1) % 3; },
+  KeyM: () => { $('chart').classList.toggle('big'); },
   Escape: () => {
+    if ($('chart').classList.contains('big')) return press.KeyM();
     held.clear();
     $('menu-text').textContent = job
       ? `Restart sails this contract again from port, undoing any damage. Giving up costs ${TOW} crowns for a tow, and the damage stays.`
@@ -525,7 +528,7 @@ renderer.setAnimationLoop((now) => {
   condition(dt);
   instruments();
   contract();
-  chart.draw(boat, env.windFrom, job?.c.to);
+  chart.draw(boat, env.windFrom, job?.c.from ?? PORTS[career.port], job?.c.to);
   if ((boat.sunk || (job && job.status !== 'sailing')) && !lost.open && !brief.open) showEnd();
   renderer.render(scene, camera);
 });

@@ -18,7 +18,7 @@
   dt { color: #a9bcc2; }
   dd { margin: 0; text-align: right; min-width: 72px; }
   #speed, dd, output { font-variant-numeric: tabular-nums; }
-  #hint { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); padding: 8px 14px; font-size: 16px; }
+  #hint { z-index: 2; position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); padding: 8px 14px; font-size: 16px; }
   #hint:empty { display: none; }
   #conditions, #job { right: 16px; top: 16px; width: 230px; }
   [hidden] { display: none !important; }
@@ -26,6 +26,8 @@
   #job dl { margin-top: 8px; }
   #chart { left: 16px; top: 16px; padding: 6px; }
   #chart canvas { width: 240px; display: block; border-radius: 3px; }
+  #chart.big { left: 50%; transform: translateX(-50%); z-index: 1; }
+  #chart.big canvas { width: min(100vw - 44px, (100vh - 44px) * .8); }
   #conditions label { display: flex; justify-content: space-between; margin-top: 10px; }
   #conditions label:first-of-type { margin-top: 0; }
   input[type=range] { width: 100%; margin: 4px 0 0; accent-color: #e8a33d; }
@@ -90,7 +92,7 @@
 </style>
 </head>
 <body>
-<div class="panel" id="chart"><canvas width="560" height="700" role="img" aria-label="Chart of the five ports and the reefs between them, and your position"></canvas></div>
+<div class="panel" id="chart"><canvas role="img" aria-label="Chart of the five ports and the reefs between them, and your position"></canvas></div>
 <details class="panel" id="keys">
   <summary>Controls</summary>
   <table>
@@ -103,6 +105,7 @@
     <tr><td>Space</td><td>Drop all sail</td></tr>
     <tr><td>P (hold)</td><td>Pump water out</td></tr>
     <tr><td>C, drag, wheel</td><td>Camera</td></tr>
+    <tr><td>M</td><td>Large chart on / off</td></tr>
     <tr><td>Esc</td><td>Pause, restart or give up</td></tr>
   </table>
 </details>
