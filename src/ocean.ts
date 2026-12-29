@@ -1,0 +1,214 @@
+// Draws the sea and sky. The vertex shader sums the same waves as Env.water().
+import * as THREE from 'three';
+import { SEA_MAP, WORLD } from './world.ts';
+import { Env, N_GUSTS, N_WAVES, newWater } from './sim.ts';
+
+export const HAZE = { fair: 0.00022, foul: 0.0011 }; // per metre
+export const SUN = new THREE.Vector3(-0.55, 0.42, -0.6).normalize();
+
+const seaMap = new THREE.DataTexture(SEA_MAP, WORLD.nx, WORLD.nz, THREE.RGFormat);
+seaMap.minFilter = seaMap.magFilter = THREE.LinearFilter;
+seaMap.unpackAlignment = 1;
+seaMap.needsUpdate = true;
+/** x: how much of the waves get here, y: depth / 25 m. Matches shelter() in world.ts. */
+const SEA_MAP_GLSL = /* glsl */ `
+  uniform sampler2D seaMap; uniform vec2 centre;
+  vec2 seaAt(vec2 p) { return texture2D(seaMap, ((p + centre - vec2(${WORLD.x0}., ${WORLD.z0}.)) / ${WORLD.cell}. + .5) / vec2(${WORLD.nx}., ${WORLD.nz}.)).xy; }`;
+
+const SKY = /* glsl */ `
+  uniform vec3 sun; uniform float storm;
+  vec3 sky(vec3 d) {
+    float h = max(d.y, 0.0);
+    vec3 fair = mix(vec3(.62, .73, .76), vec3(.12, .29, .47), pow(h, .5));
+    vec3 foul = mix(vec3(.36, .42, .44), vec3(.13, .17, .20), pow(h, .6));
+    vec3 c = mix(fair, foul, storm);
+    float s = max(dot(d, sun), 0.0);
+    return c + (1.0 - storm * .85) * vec3(1., .86, .62) * (pow(s, 900.) * 6. + pow(s, 12.) * .22);
+  }`;
+
+export class Ocean {
+  group = new THREE.Group();
+  storm = { value: 0 };
+  private waves = Array.from({ length: N_WAVES }, () => new THREE.Vector4());
+  private gusts = Array.from({ length: N_GUSTS }, () => new THREE.Vector3());
+  private u = {
+    waves: { value: this.waves }, gusts: { value: this.gusts }, chop: { value: 1 }, gust: { value: 0 },
+    origin: { value: new THREE.Vector2() }, time: { value: 0 }, wind: { value: 0 },
+    sun: { value: SUN }, storm: this.storm, seaMap: { value: seaMap }, centre: { value: new THREE.Vector2() },
+  };
+  private sea: THREE.Mesh;
+
+  constructor() {
+    this.sea = new THREE.Mesh(polarGrid(), new THREE.ShaderMaterial({
+      uniforms: this.u,
+      vertexShader: /* glsl */ `
+        uniform vec4 waves[${N_WAVES}]; uniform float chop;
+        varying vec2 p0; varying vec3 world;
+        ${SEA_MAP_GLSL}
+        void main() {
+          p0 = position.xz;
+          float sh = seaAt(p0).x;
+          float spacing = length(p0) * .03 + .02;
+          vec3 p = vec3(p0.x, 0., p0.y);
+          for (int i = 0; i < ${N_WAVES}; i++) {
+            vec4 w = waves[i]; float k = length(w.xy);
+            // Drop waves too short for the mesh this far out.
+            float a = sh * w.z * smoothstep(2., 4., 6.2832 / k / spacing);
+            float th = dot(w.xy, p0) - w.w;
+            p.xz -= w.xy / k * a * chop * sin(th);
+            p.y += a * cos(th);
+          }
+          vec4 wp = modelMatrix * vec4(p, 1.);
+          world = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform vec4 waves[${N_WAVES}]; uniform vec3 gusts[${N_GUSTS}];
+        uniform float chop, gust, time, wind; uniform vec2 origin;
+        varying vec2 p0; varying vec3 world;
+        ${SKY}
+        ${SEA_MAP_GLSL}
+        float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+        float noise(vec2 p) {
+          vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+          return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+        }
+        float ripple(vec2 p) { return noise(p * 1.7 + time * .9) + .5 * noise(p * 3.9 - time * 1.3) + .25 * noise(p.yx * 8.3 + time * 1.7); }
+        void main() {
+          vec3 toEye = cameraPosition - world; float dist = length(toEye); vec3 v = toEye / dist;
+          vec2 here = seaAt(p0); float depth = here.y * 25.;
+          vec2 slope = vec2(0.); float steep = 0.;
+          for (int i = 0; i < ${N_WAVES}; i++) {
+            vec4 w = waves[i]; float k = length(w.xy);
+            float a = here.x * w.z * smoothstep(1., 3., 6.2832 / k / (dist * .012 + .02));
+            float th = dot(w.xy, p0) - w.w;
+            slope -= w.xy * a * sin(th);
+            steep += k * a * cos(th) * chop;
+          }
+          float g = 0.;
+          for (int i = 0; i < ${N_GUSTS}; i++) g += cos(dot(gusts[i].xy, p0) - gusts[i].z);
+          g = clamp(g / 3., -1., 1.) * gust;
+          float local = wind * (1. + g);
+
+          // Ripples need fixed world coordinates, wrapped to keep float precision.
+          vec2 q = p0 + origin;
+          float near = 1. / (1. + dist * .03);
+          float e = .12, r0 = ripple(q);
+          vec2 rs = vec2(ripple(q + vec2(e, 0.)) - r0, ripple(q + vec2(0., e)) - r0) / e;
+          slope += rs * near * clamp(local / 12., .04, 1.) * .13;
+
+          vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
+          float fres = .02 + .98 * pow(1. - max(dot(n, v), 0.), 5.);
+          fres = min(fres, .75);
+          vec3 refl = reflect(-v, n); refl.y = abs(refl.y);
+          vec3 deep = mix(vec3(.008, .075, .105), vec3(.025, .065, .075), storm);
+          vec3 lit = mix(vec3(.02, .24, .25), vec3(.06, .15, .15), storm);
+          vec3 body = mix(deep, lit, clamp(world.y * .18 + steep * .7, 0., .8));
+          body = mix(body, mix(vec3(.05, .33, .32), vec3(.10, .20, .19), storm), smoothstep(7., 1., depth) * .8); // shoals show pale
+          body *= 1. - clamp(g, -.5, .5) * .9;
+          vec3 c = mix(body, sky(normalize(refl)), fres * (1. - clamp(g, 0., .5) * .5));
+
+          float foam = smoothstep(.17, .40, steep) * smoothstep(8., 18., local);
+          foam *= smoothstep(.35, .85, noise(q * 1.3) * .6 + noise(q * 5.) * .4 + foam * .45);
+          // Surf wherever the bottom comes close to the surface
+          float surf = smoothstep(2.6, .2, depth + .5 * sin(depth * 5. - time * 1.4)) * smoothstep(.3, .75, noise(q * .8 + time * .3) * .6 + noise(q * 3.1) * .4 + wind * .006);
+          foam = max(foam, surf);
+          c = mix(c, vec3(.80, .85, .85) * (1. - storm * .35), foam * .9);
+
+          vec3 hz = sky(normalize(vec3(-v.x, .015, -v.z)));
+          c = mix(c, hz, 1. - exp(-dist * mix(${HAZE.fair}, ${HAZE.foul}, storm)));
+          gl_FragColor = vec4(c, 1.);
+          #include <colorspace_fragment>
+        }`,
+    }));
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(5000, 32, 24), new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, uniforms: { sun: this.u.sun, storm: this.storm },
+      vertexShader: `varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+      fragmentShader: `varying vec3 d; ${SKY} void main() { gl_FragColor = vec4(sky(normalize(d)), 1.);
+        #include <colorspace_fragment>
+      }`,
+    }));
+    this.sea.frustumCulled = dome.frustumCulled = false;
+    this.group.add(dome, this.sea);
+  }
+
+  update(env: Env, x: number, z: number, time: number) {
+    this.group.position.set(x, 0, z);
+    // Phases relative to the boat keep the shader accurate far from the world origin.
+    for (let i = 0; i < N_WAVES; i++)
+      this.waves[i].set(env.kx[i], env.kz[i], env.a[i], (env.phase[i] - env.kx[i] * x - env.kz[i] * z) % (2 * Math.PI));
+    for (let i = 0; i < N_GUSTS; i++)
+      this.gusts[i].set(env.gkx[i], env.gkz[i], (env.gphase[i] - env.gkx[i] * x - env.gkz[i] * z) % (2 * Math.PI));
+    this.u.centre.value.set(x, z);
+    this.u.chop.value = env.chop;
+    this.u.gust.value = env.gust;
+    this.u.wind.value = env.windKn;
+    this.u.origin.value.set(x % 4096, z % 4096);
+    this.u.time.value = time % 3600;
+    this.storm.value = THREE.MathUtils.smoothstep(env.seaKn, 14, 38);
+  }
+}
+
+/** Rings that widen with distance: fine beside the hull, coarse at the horizon. */
+function polarGrid() {
+  const SEG = 256, pos = [0, 0, 0], idx: number[] = [];
+  let rings = 0;
+  for (let r = 0.4; r < 4500; r += Math.max(0.3, r * 0.028)) {
+    for (let s = 0; s < SEG; s++) pos.push(r * Math.cos((s / SEG) * 2 * Math.PI), 0, r * Math.sin((s / SEG) * 2 * Math.PI));
+    const cur = 1 + rings * SEG;
+    for (let s = 0; s < SEG; s++) {
+      const n = (s + 1) % SEG;
+      if (rings === 0) idx.push(0, cur + n, cur + s);
+      else idx.push(cur - SEG + s, cur - SEG + n, cur + s, cur - SEG + n, cur + n, cur + s);
+    }
+    rings++;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+/** Foam trail astern. */
+export class Wake {
+  private static N = 70;
+  private pts: { x: number; z: number; rx: number; rz: number; t: number; s: number }[] = [];
+  private geo = new THREE.BufferGeometry();
+  private w = newWater();
+  mesh: THREE.Mesh;
+
+  constructor() {
+    const N = Wake.N, idx: number[] = [];
+    for (let i = 0; i < N - 1; i++) for (const j of [3 * i, 3 * i + 1]) idx.push(j, j + 1, j + 3, j + 1, j + 4, j + 3);
+    this.geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 9), 3));
+    this.geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(N * 12), 4));
+    this.geo.setIndex(idx);
+    this.mesh = new THREE.Mesh(this.geo, new THREE.MeshBasicMaterial({
+      vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    }));
+    this.mesh.frustumCulled = false;
+  }
+
+  clear() { this.pts.length = 0; }
+
+  update(env: Env, x: number, z: number, r: THREE.Vector3, speed: number, now: number) {
+    const last = this.pts[0];
+    if (!last || Math.hypot(x - last.x, z - last.z) > 1) {
+      this.pts.unshift({ x, z, rx: r.x, rz: r.z, t: now, s: Math.max(0, speed) });
+      this.pts.length = Math.min(this.pts.length, Wake.N);
+    }
+    const pos = this.geo.attributes.position as THREE.BufferAttribute;
+    const col = this.geo.attributes.color as THREE.BufferAttribute;
+    for (let i = 0; i < this.pts.length; i++) {
+      const p = this.pts[i], age = now - p.t, half = 1.1 + age * 0.09;
+      const a = Math.min(0.5, p.s * 0.09) * Math.max(0, 1 - age / 24) * (1 - i / Wake.N);
+      for (const side of [-1, 0, 1]) { // foam fades to nothing at the edges
+        const X = p.x + p.rx * half * side, Z = p.z + p.rz * half * side, v = 3 * i + 1 + side;
+        pos.setXYZ(v, X, env.water(X, Z, this.w).y + 0.06, Z);
+        col.setXYZW(v, 0.8, 0.88, 0.88, side ? 0 : a);
+      }
+    }
+    this.geo.setDrawRange(0, Math.max(0, this.pts.length - 1) * 12);
+    pos.needsUpdate = col.needsUpdate = true;
+  }
+}

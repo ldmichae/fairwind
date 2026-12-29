@@ -1,0 +1,605 @@
+// Wind, waves and boat physics. No rendering, no DOM.
+// World: x east, y up, z south. Boat: x forward, y up, z starboard, origin amidships on the design waterline.
+import { Quaternion, Vector3 } from 'three';
+
+export const KN = 0.514444;
+export const DEG = Math.PI / 180;
+export const DT = 1 / 120;
+export const N_WAVES = 24;
+export const N_GUSTS = 6;
+const G = 9.81;
+const RHO = 1025;
+const AIR = 1.225;
+const CREST = 450; // drag of a breaking crest on the topsides, per m3 of hull it reaches
+const BREAKER = 1; // speed of a breaking crest, as a fraction of wave speed
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const frac = (x: number) => x - Math.floor(x);
+export const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+const smoothstep = (lo: number, hi: number, x: number) => {
+  const t = clamp((x - lo) / (hi - lo), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+export type Water = { y: number; gx: number; gz: number; vx: number; vy: number; vz: number; brk: number; jx: number; jz: number };
+export const newWater = (): Water => ({ y: 0, gx: 0, gz: 0, vx: 0, vy: 0, vz: 0, brk: 0, jx: 0, jz: 0 });
+
+/** What the sea needs to know about the land. */
+export type Seabed = {
+  ground(x: number, z: number): number; // height, negative under water
+  shelter(x: number, z: number): number; // 0..1, how much of the open-sea waves get here
+};
+
+/** Wind field and a Gerstner sea whose spectrum (JONSWAP) follows the wind with a lag. */
+export class Env {
+  windKn = 12;
+  windFrom = 0; // radians, compass
+  gust = 0.25; // gusts and lulls as a fraction of the base wind
+  fetchKm = 40; // open water upwind: more fetch, bigger and longer waves
+
+  seabed?: Seabed;
+  seaKn = 0;
+  seaFrom = 0;
+  chop = 1;
+  peak = 1; // rad/s of the dominant wave
+  hs = 0; // significant wave height, m
+  a = new Float64Array(N_WAVES);
+  kx = new Float64Array(N_WAVES);
+  kz = new Float64Array(N_WAVES);
+  k = new Float64Array(N_WAVES);
+  w = Float64Array.from({ length: N_WAVES }, (_, i) => 0.5 * 7 ** (i / (N_WAVES - 1))); // rad/s
+  phase = new Float64Array(N_WAVES);
+  gkx = new Float64Array(N_GUSTS);
+  gkz = new Float64Array(N_GUSTS);
+  gphase = new Float64Array(N_GUSTS);
+
+  constructor(init: Partial<Pick<Env, 'windKn' | 'windFrom' | 'gust' | 'fetchKm'>> = {}) {
+    Object.assign(this, init);
+    for (let i = 0; i < N_WAVES; i++) this.phase[i] = i * i * 2.39996;
+    for (let i = 0; i < N_GUSTS; i++) {
+      const k = (2 * Math.PI) / (90 + 70 * i);
+      this.gkx[i] = k * Math.cos(i * 2.39996);
+      this.gkz[i] = k * Math.sin(i * 2.39996);
+      this.gphase[i] = i * 1.7;
+    }
+    this.seaKn = this.windKn;
+    this.seaFrom = this.windFrom;
+    this.update(0, 0, 0);
+  }
+
+  /** (px, pz) is where wave phase stays continuous while the sea direction swings: pass the boat. */
+  update(dt: number, px: number, pz: number) {
+    const lag = Math.min(1, dt / 15);
+    this.seaKn += (this.windKn - this.seaKn) * lag;
+    this.seaFrom += wrap(this.windFrom - this.seaFrom) * lag;
+
+    const U = Math.max(0.5, this.seaKn * KN);
+    const F = this.fetchKm * 1000;
+    const alpha = 0.076 * ((U * U) / (F * G)) ** 0.22;
+    this.peak = Math.max(22 * ((G * G) / (U * F)) ** (1 / 3), (0.855 * G) / U);
+    let steep = 0;
+    let m0 = 0;
+    for (let i = 0; i < N_WAVES; i++) {
+      const w = this.w[i];
+      const dw = w * 0.0883;
+      const r = Math.exp(-((w - this.peak) ** 2) / (2 * (0.08 * this.peak) ** 2));
+      const S = ((alpha * G * G) / w ** 5) * Math.exp(-1.25 * (this.peak / w) ** 4) * 3.3 ** r;
+      const a = Math.sqrt(2 * S * dw);
+      const k = (w * w) / G;
+      const dir = this.seaFrom + (frac(i * 0.618034 + 0.3) * 2 - 1) * (0.35 + 0.02 * i);
+      const kx = -k * Math.sin(dir);
+      const kz = k * Math.cos(dir);
+      this.phase[i] = (this.phase[i] + w * dt + (kx - this.kx[i]) * px + (kz - this.kz[i]) * pz) % (2 * Math.PI);
+      this.kx[i] = kx;
+      this.kz[i] = kz;
+      this.k[i] = k;
+      this.a[i] = a;
+      steep += k * a;
+      m0 += (a * a) / 2;
+    }
+    this.hs = 4 * Math.sqrt(m0);
+    this.chop = Math.min(1, 0.85 / steep);
+
+    const vx = -this.windKn * KN * Math.sin(this.windFrom);
+    const vz = this.windKn * KN * Math.cos(this.windFrom);
+    for (let i = 0; i < N_GUSTS; i++) this.gphase[i] += (this.gkx[i] * vx + this.gkz[i] * vz) * dt;
+  }
+
+  /** Sea surface at a world position: height, slope, water velocity, and how hard it is breaking (0..1). */
+  water(x: number, z: number, out: Water): Water {
+    const sh = this.seabed ? this.seabed.shelter(x, z) : 1;
+    const q = this.chop * sh;
+    let x0 = x;
+    let z0 = z;
+    // Gerstner waves move water sideways, so search for the particle that ended up at (x, z).
+    for (let it = 0; it < 3; it++) {
+      let ox = 0;
+      let oz = 0;
+      for (let i = 0; i < N_WAVES; i++) {
+        const kx = this.kx[i], kz = this.kz[i];
+        const s = (this.a[i] * Math.sin(kx * x0 + kz * z0 - this.phase[i])) / this.k[i];
+        ox += kx * s;
+        oz += kz * s;
+      }
+      x0 = x + ox * q;
+      z0 = z + oz * q;
+    }
+    let y = 0, sx = 0, sz = 0, jxx = 0, jxz = 0, jzz = 0, vx = 0, vy = 0, vz = 0;
+    for (let i = 0; i < N_WAVES; i++) {
+      const kx = this.kx[i], kz = this.kz[i], a = this.a[i];
+      const k = this.k[i], w = this.w[i];
+      const th = kx * x0 + kz * z0 - this.phase[i];
+      const s = a * Math.sin(th);
+      const c = a * Math.cos(th);
+      y += c;
+      sx -= kx * s;
+      sz -= kz * s;
+      jxx += (kx * kx * c) / k;
+      jxz += (kx * kz * c) / k;
+      jzz += (kz * kz * c) / k;
+      vx += (kx / k) * w * c;
+      vz += (kz / k) * w * c;
+      vy += w * s;
+    }
+    const A = 1 - q * jxx, B = -q * jxz, D = 1 - q * jzz;
+    const det = Math.max(0.25, A * D - B * B);
+    out.y = y * sh;
+    out.gx = (sh * (D * sx - B * sz)) / det;
+    out.gz = (sh * (A * sz - B * sx)) / det;
+    out.brk = smoothstep(0.22, 0.42, q * (jxx + jzz));
+    out.vx = vx * sh;
+    out.vy = vy * sh;
+    out.vz = vz * sh;
+    // A breaking crest throws water forward at about the wave's own speed. Only the top of the sea does this.
+    const jet = (out.brk * BREAKER * G) / this.peak;
+    out.jx = -jet * Math.sin(this.seaFrom);
+    out.jz = jet * Math.cos(this.seaFrom);
+    return out;
+  }
+
+  /** -1..1: lull to gust. Shown as dark patches on the water. */
+  gustAt(x: number, z: number) {
+    let g = 0;
+    for (let i = 0; i < N_GUSTS; i++) g += Math.cos(this.gkx[i] * x + this.gkz[i] * z - this.gphase[i]);
+    return clamp(g / 3, -1, 1);
+  }
+
+  /** Wind velocity 10 m up, m/s. */
+  wind(x: number, z: number, out: Vector3) {
+    const g = this.gustAt(x, z);
+    const U = this.windKn * KN * (1 + this.gust * g);
+    const dir = this.windFrom + 0.4 * this.gust * this.gustAt(z + 500, x - 300);
+    return out.set(-U * Math.sin(dir), 0, U * Math.cos(dir));
+  }
+}
+
+// --- Hull shape, shared by the buoyancy cells and the rendered mesh ---
+export const LOA = 10;
+export const halfBeam = (x: number) => {
+  const s = x / 5;
+  return 1.65 * (s < -0.1 ? 1 - 0.3 * ((-s - 0.1) / 0.9) ** 2 : 1 - ((s + 0.1) / 1.1) ** 2.2);
+};
+export const sheer = (x: number) => 1.05 + 0.35 * Math.max(0, x / 5) ** 2;
+export const bottom = (x: number) => -0.54 * (1 - 1.15 * Math.abs(x / 5 + 0.05) ** 2.4);
+/** Half width of the hull at height y. */
+export const halfWidth = (x: number, y: number) =>
+  halfBeam(x) * clamp((y - bottom(x)) / (sheer(x) - bottom(x)), 0, 1) ** 0.3;
+export const CABIN = { x0: -1.5, x1: 2.2, half: 1, top: 1.5 };
+
+type Cell = { x: number; y: number; z: number; vol: number; probe: number };
+const STATIONS = 12;
+const LAYERS = 6;
+const cells: Cell[] = [];
+for (let i = 0; i < STATIONS; i++) {
+  const x = -LOA / 2 + (LOA * (i + 0.5)) / STATIONS;
+  const h = (sheer(x) - bottom(x)) / LAYERS;
+  for (let j = 0; j < LAYERS; j++) {
+    const y = bottom(x) + h * (j + 0.5);
+    const w = halfWidth(x, y);
+    for (const z of [-0.75, -0.25, 0.25, 0.75])
+      cells.push({ x, y, z: z * w, vol: (LOA / STATIONS) * h * (w / 2), probe: 2 * i + (z > 0 ? 1 : 0) });
+  }
+  if (x > CABIN.x0 && x < CABIN.x1)
+    for (const z of [-0.5, 0.5])
+      cells.push({ x, y: 1.28, z: z * CABIN.half, vol: (LOA / STATIONS) * 0.45 * CABIN.half, probe: 2 * i + (z > 0 ? 1 : 0) });
+}
+export const HULL_VOL = cells.reduce((s, c) => s + c.vol, 0);
+const CELL_H = 0.35;
+
+// --- Mass: hull and deck, keel ballast, rig ---
+const PARTS = [
+  { m: 2800, x: -0.35, y: 0.35 },
+  { m: 2000, x: -0.1, y: -1.5 },
+  { m: 200, x: 0.9, y: 6 },
+];
+export const MASS = PARTS.reduce((s, p) => s + p.m, 0);
+export const CG = new Vector3(
+  PARTS.reduce((s, p) => s + p.m * p.x, 0) / MASS,
+  PARTS.reduce((s, p) => s + p.m * p.y, 0) / MASS,
+  0,
+);
+const INERTIA = new Vector3(15000, 45000, 45000); // roll, yaw, pitch, with entrained water
+
+// --- Lift and drag: [angle of attack in degrees, Cl, Cd] ---
+type Polar = readonly (readonly [number, number, number])[];
+const SAIL: Polar = [[0, 0, 0.06], [6, 0.55, 0.07], [12, 1.05, 0.1], [20, 1.5, 0.2], [28, 1.5, 0.38], [45, 1.15, 0.75], [70, 0.5, 1.1], [90, 0, 1.25]];
+const FOIL: Polar = [[0, 0, 0.01], [6, 0.38, 0.025], [12, 0.75, 0.07], [18, 1.05, 0.13], [25, 0.95, 0.35], [45, 0.9, 0.8], [90, 0, 1.2]];
+
+const f2 = { x: 0, z: 0 };
+/** Force on a thin foil trailing aft at angle `delta` (+ to starboard) in flow (wx, wz), boat axes. k = area * density / 2. */
+function foil(wx: number, wz: number, delta: number, k: number, polar: Polar) {
+  f2.x = f2.z = 0;
+  const V = Math.hypot(wx, wz);
+  if (V < 1e-4) return f2;
+  const cx = -Math.cos(delta), cz = Math.sin(delta);
+  const ux = wx / V, uz = wz / V;
+  const along = ux * cx + uz * cz;
+  const nx = ux - along * cx, nz = uz - along * cz;
+  const sin2 = nx * nx + nz * nz;
+  const aoa = Math.atan2(Math.sqrt(sin2), Math.abs(along)) / DEG;
+  let i = 1;
+  while (i < polar.length - 1 && polar[i][0] < aoa) i++;
+  const [a0, l0, d0] = polar[i - 1], [a1, l1, d1] = polar[i];
+  const t = clamp((aoa - a0) / (a1 - a0), 0, 1);
+  const cl = l0 + (l1 - l0) * t, cd = d0 + (d1 - d0) * t;
+  let lx = nx - sin2 * ux, lz = nz - sin2 * uz; // the part of the plate normal that is across the flow
+  const L = Math.hypot(lx, lz) || 1;
+  f2.x = k * V * V * ((cl * lx) / L + cd * ux);
+  f2.z = k * V * V * ((cl * lz) / L + cd * uz);
+  return f2;
+}
+
+export type Sail = {
+  area: number; x: number; y: number; min: number; max: number; reefs: readonly number[];
+  reef: number; // index into reefs
+  sheet: number; // widest angle the sheet allows, radians
+  angle: number; // where the sail is now, + to starboard
+  free: number; // where it would stream if let go
+  aoa: number;
+};
+export type PartName = 'main' | 'jib' | 'rig' | 'rudder' | 'hull';
+export const PART_LABEL: Record<PartName, string> = { main: 'Mainsail', jib: 'Jib', rig: 'Mast and rigging', rudder: 'Rudder', hull: 'Hull' };
+/** health runs 1 to 0 and only falls while load (1 = the most it can take for ever) is above 1. */
+export type Part = { health: number; load: number };
+const LIMIT = {
+  sail: 330, // Pa over the full sail, so a reefed sail is under less strain
+  flog: 170, // Pa of wind on a flapping sail
+  rig: 62000, // N m trying to push the mast over
+  rudder: 6500, // N
+  hull: 36, // (m/s)2 of water hitting the hull from below or abeam
+};
+const WEAR = { main: 0.06, jib: 0.06, rig: 0.05, rudder: 0.12, hull: 0.6 }; // health lost per second, per unit of overload
+const PUMP = 0.008; // m3/s
+const HOLE = 0.03; // m2 of leak in a wrecked hull
+// Where the boat touches bottom: keel, bow, stern and the turn of each bilge.
+const FEET = [[0.5, -1.9, 0], [-0.6, -1.9, 0], [4.6, 0, 0], [-4.7, 0.2, 0], [0, -0.35, 1.3], [0, -0.35, -1.3]] as const;
+const HATCH = { x: -1.6, y: 1.35, area: 0.12 };
+
+const REEF_NAMES = ['Full', '1 reef', '2 reefs', 'Down'];
+export const reefName = (s: Sail) => (s.reefs[s.reef] === 0 ? 'Down' : REEF_NAMES[s.reef]);
+
+export class Boat {
+  pos = new Vector3(0, 0, 0); // of the centre of gravity
+  vel = new Vector3();
+  q = new Quaternion();
+  om = new Vector3(); // angular velocity, boat axes
+  rudder = 0; // radians, + turns to starboard
+  autoTrim = true;
+  main: Sail = { area: 26, x: -1, y: 5.6, min: 3 * DEG, max: 85 * DEG, reefs: [1, 0.7, 0.42, 0], reef: 0, sheet: 0.3, angle: 0, free: 0, aoa: 0 };
+  jib: Sail = { area: 24, x: 2.6, y: 4.9, min: 9 * DEG, max: 80 * DEG, reefs: [1, 0.6, 0], reef: 0, sheet: 0.3, angle: 0, free: 0, aoa: 0 };
+  // Instruments, refreshed every step
+  aw = { speed: 0, angle: 0 }; // apparent wind; angle it comes from, + starboard
+  speed = 0; // through the water, m/s, + ahead
+  submerged = 0; // fraction of hull volume under water
+
+  parts: Record<PartName, Part> = {
+    main: { health: 1, load: 0 }, jib: { health: 1, load: 0 }, rig: { health: 1, load: 0 },
+    rudder: { health: 1, load: 0 }, hull: { health: 1, load: 0 },
+  };
+  time = 0;
+  log: { t: number; text: string }[] = []; // what went wrong, in order
+  pumping = false;
+  flood = 0; // m3 of water aboard
+  leaked = { hull: 0, hatch: 0 }; // m3 that came in each way
+  sunk = false;
+  aground = 0; // seconds since the boat last touched bottom, counted down from 2
+  cargo = 0; // kg in the hold
+  private jam = 0; // rudder angle when it broke
+  private slosh = new Vector3(0, -0.3, 0); // where the water aboard has run to
+
+  f = new Vector3(1, 0, 0);
+  u = new Vector3(0, 1, 0);
+  r = new Vector3(0, 0, 1);
+  private F = new Vector3();
+  private T = new Vector3();
+  private probes = Array.from({ length: STATIONS * 2 }, newWater);
+  private px = new Float64Array(STATIONS * 2);
+  private pz = new Float64Array(STATIONS * 2);
+
+  constructor(heading = Math.PI / 2) {
+    this.point(heading);
+    this.pos.y = CG.y;
+  }
+
+  /** Turn the boat, upright, to a compass heading. */
+  point(heading: number) {
+    this.q.setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2 - heading);
+    this.axes();
+  }
+
+  get heading() { return (Math.atan2(this.f.x, -this.f.z) + 2 * Math.PI) % (2 * Math.PI); }
+  /** + to starboard, up to +-180 degrees */
+  get heel() { return Math.atan2(-this.r.y, this.u.y); }
+
+  private axes() {
+    this.f.set(1, 0, 0).applyQuaternion(this.q);
+    this.u.set(0, 1, 0).applyQuaternion(this.q);
+    this.r.set(0, 0, 1).applyQuaternion(this.q);
+  }
+
+  private note(text: string) { this.log.push({ t: this.time, text }); }
+
+  private strain(name: PartName, load: number, dt: number, broke: () => string) {
+    const p = this.parts[name];
+    p.load = load;
+    this.damage(name, Math.max(0, load - 1) * WEAR[name] * dt, broke);
+  }
+
+  private damage(name: PartName, amount: number, broke: () => string) {
+    const p = this.parts[name];
+    if (p.health === 0 || amount === 0) return;
+    p.health = Math.max(0, p.health - amount);
+    if (p.health === 0) this.note(broke());
+  }
+
+  private touch(dt: number, bed: Seabed) {
+    const { pos, vel } = this;
+    this.aground = Math.max(0, this.aground - dt);
+    if (bed.ground(pos.x, pos.z) < pos.y - 12) return;
+    for (const [x, y, z] of FEET) {
+      this.arm(x, y, z, at);
+      const X = pos.x + at.x, Z = pos.z + at.z, h = bed.ground(X, Z), deep = h - pos.y - at.y;
+      if (deep <= 0) continue;
+      normal.set((h - bed.ground(X + 2, Z)) / 2, 1, (h - bed.ground(X, Z + 2)) / 2).normalize();
+      rel.crossVectors(omW, at).add(vel);
+      const into = rel.dot(normal), speed = rel.length();
+      const N = clamp(deep * 160000 - into * 25000, 0, 300000);
+      rel.addScaledVector(normal, -into); // now the sliding part
+      const grip = Math.min(20000, (0.5 * N) / Math.max(0.05, rel.length()));
+      this.push(normal.x * N - rel.x * grip, normal.y * N - rel.y * grip, normal.z * N - rel.z * grip, at);
+      if (this.aground === 0 && speed > KN && this.flood < 5) this.note( // not when already going down
+        `Struck the bottom at ${(speed / KN).toFixed(1)} kn`);
+      this.aground = 2;
+      if (speed > 0.5) this.damage('hull', 0.3 * speed * speed * dt, () => 'Hull broken open on the bottom');
+    }
+  }
+
+  /** Water in through the hull and hatch, out through the pump. */
+  private leak(dt: number, env: Env) {
+    const hole = HOLE * (1 - this.parts.hull.health) ** 2;
+    const surf = (x: number, y: number) => {
+      this.arm(x, y, 0, at).add(this.pos);
+      return env.water(at.x, at.z, spot).y - at.y;
+    };
+    const room = 0.92 * HULL_VOL - this.flood;
+    const run = (area: number, depth: number) => Math.min(room, area * Math.sqrt(2 * G * Math.max(0, depth)) * dt);
+    const hull = hole > 0 ? run(hole, surf(0, -0.35)) : 0;
+    const hatch = run(HATCH.area, surf(HATCH.x, HATCH.y));
+    if (hatch > 0 && this.leaked.hatch === 0) this.note('Water came down the hatch');
+    if (hull > 0 && this.leaked.hull === 0) this.note('The hull started to leak');
+    this.leaked.hull += hull;
+    this.leaked.hatch += hatch;
+    this.flood = Math.max(0, this.flood + hull + hatch - (this.pumping ? PUMP * dt : 0));
+    if (!this.sunk && this.pos.y < env.water(this.pos.x, this.pos.z, spot).y - 2.5 && this.submerged > 0.99) {
+      this.sunk = true;
+      this.note('Sank');
+    }
+  }
+
+  /** World offset from the CG of a point in boat coordinates. */
+  arm(x: number, y: number, z: number, out: Vector3) {
+    return out.set(0, 0, 0).addScaledVector(this.f, x - CG.x).addScaledVector(this.u, y - CG.y).addScaledVector(this.r, z);
+  }
+
+  private push(fx: number, fy: number, fz: number, at: Vector3) {
+    this.F.x += fx; this.F.y += fy; this.F.z += fz;
+    this.T.x += at.y * fz - at.z * fy;
+    this.T.y += at.z * fx - at.x * fz;
+    this.T.z += at.x * fy - at.y * fx;
+  }
+
+  private pushBody(fx: number, fz: number, at: Vector3) {
+    const { f, r } = this;
+    this.push(fx * f.x + fz * r.x, fx * f.y + fz * r.y, fx * f.z + fz * r.z, at);
+  }
+
+  step(dt: number, env: Env) {
+    const { f, u, r, F, T, vel, pos, parts } = this;
+    if (this.time === 0) pos.y += env.water(pos.x, pos.z, spot).y; // launch onto the sea, not into it
+    this.time += dt;
+    if (parts.rudder.health === 0) this.rudder = this.jam;
+    this.leak(dt, env);
+    F.set(0, -MASS * G, 0);
+    T.set(0, 0, 0);
+    omW.set(0, 0, 0).addScaledVector(f, this.om.x).addScaledVector(u, this.om.y).addScaledVector(r, this.om.z);
+
+    if (env.seabed) this.touch(dt, env.seabed);
+    if (this.cargo) this.push(0, -this.cargo * G, 0, this.arm(-0.1, -0.15, 0, at));
+
+    // Hull: each cell is lifted by the water it displaces and dragged along by the moving sea.
+    let flowX = 0, flowY = 0, flowZ = 0;
+    for (let i = 0; i < this.probes.length; i++) {
+      const x = -LOA / 2 + (LOA * (Math.floor(i / 2) + 0.5)) / STATIONS;
+      this.arm(x, 0.2, (i % 2 ? 0.5 : -0.5) * halfBeam(x), at);
+      const w = env.water((this.px[i] = pos.x + at.x), (this.pz[i] = pos.z + at.z), this.probes[i]);
+      flowX += w.vx; flowY += w.vy; flowZ += w.vz;
+    }
+    const n = this.probes.length;
+    flowX /= n; flowY /= n; flowZ /= n;
+
+    const weight = Math.min(1, (env.hs / 3.8) ** 3); // small breakers slap, big ones carry tonnes
+    let vol = 0, slam = 0;
+    for (const c of cells) {
+      this.arm(c.x, c.y, c.z, at);
+      const w = this.probes[c.probe];
+      const X = pos.x + at.x, Y = pos.y + at.y, Z = pos.z + at.z;
+      const surf = w.y + w.gx * (X - this.px[c.probe]) + w.gz * (Z - this.pz[c.probe]);
+      const v = c.vol * clamp((surf - Y) / CELL_H + 0.5, 0, 1);
+      // The tumbling crest rides on top of the surface and hits the topsides, while the keel sits in slower water
+      // below. That mismatch is what rolls a boat caught beam-on.
+      const roller = w.brk * Math.min(1.5, 0.3 * env.hs);
+      if (roller > 0.05 && Y < surf + roller && Y > surf - 0.6) {
+        rel.set(w.jx, 0, w.jz).sub(vel);
+        rel.x -= omW.y * at.z - omW.z * at.y;
+        rel.z -= omW.x * at.y - omW.y * at.x;
+        // End-on the bow or stern parts the crest, so only the flow across the hull counts, at any angle of heel.
+        const len = Math.hypot(f.x, f.z) || 1;
+        const sx = -f.z / len, sz = f.x / len;
+        const hit = rel.x * sx + rel.z * sz;
+        if (hit * (w.jx * sx + w.jz * sz) > 0) {
+          const bite = Math.min(1, w.brk * 2.5) * weight;
+          const push = c.vol * CREST * bite * hit * Math.abs(hit);
+          this.push(push * sx, 0, push * sz, at);
+          slam = Math.max(slam, hit * hit * bite);
+        }
+      }
+      if (v === 0) continue;
+      vol += v;
+      rel.set(w.vx, w.vy, w.vz).sub(vel);
+      rel.x -= omW.y * at.z - omW.z * at.y;
+      rel.y -= omW.z * at.x - omW.x * at.z;
+      rel.z -= omW.x * at.y - omW.y * at.x;
+      const up = rel.dot(u), side = rel.dot(r);
+      slam = Math.max(slam, (Math.max(0, up) ** 2 + side * side) * (v / c.vol));
+      const du = v * up * (5000 + 1500 * Math.abs(up));
+      const ds = v * side * (400 + 450 * Math.abs(side));
+      const b = RHO * G * v; // along the surface normal, which is what lets the boat surf
+      this.push(-b * w.gx + du * u.x + ds * r.x, b + du * u.y + ds * r.y, -b * w.gz + du * u.z + ds * r.z, at);
+    }
+    this.submerged = vol / HULL_VOL;
+    const wet = clamp(vol / (MASS / RHO), 0, 1.3);
+
+    const kn = () => `${(this.aw.speed / KN).toFixed(0)} kn of wind over the deck`;
+    this.strain('hull', slam / LIMIT.hull, dt, () => 'Hull stove in by the sea');
+
+    // Water aboard runs to the low side, which is what makes a flooded boat roll over.
+    if (this.flood > 0) {
+      const empty = 1 - this.flood / HULL_VOL;
+      tmp.set(clamp(-f.y * 12, -3, 3) * empty, 0.6 - 0.9 * empty, clamp(-r.y * 4, -1.1, 1.1) * empty);
+      this.slosh.lerp(tmp, Math.min(1, dt * 1.5));
+      this.arm(this.slosh.x, this.slosh.y, this.slosh.z, at);
+      this.push(0, -RHO * this.flood * G, 0, at);
+    }
+
+    if (Math.abs(this.heel) > 115 * DEG && parts.rig.health > 0) this.damage('rig', 0.3 * dt, () => 'Mast snapped as the boat rolled over');
+
+    // Hull resistance: friction, then a steep wave-making wall near hull speed (~7.5 kn).
+    this.speed = (vel.x - flowX) * f.x + (vel.y - flowY) * f.y + (vel.z - flowZ) * f.z;
+    const s = Math.abs(this.speed);
+    const fr = s / 3.86;
+    this.arm(0, -0.2, 0, at);
+    this.pushBody(-Math.sign(this.speed) * wet * (20 * s * s + 30 * s + (1500 * fr ** 6) / (1 + (fr / 2) ** 4)), 0, at);
+
+    // Keel and rudder
+    const under = (x: number, y: number, area: number, delta: number) => {
+      this.arm(x, y, 0, at);
+      const surf = this.probes[2 * clamp(Math.floor(((x + 5) / LOA) * STATIONS), 0, STATIONS - 1)].y;
+      const depth = clamp((surf - pos.y - at.y) / 0.6 + 0.3, 0, 1);
+      if (depth === 0) return 0;
+      // Orbital motion fades with depth: 0.75 is typical for these waves at keel depth.
+      rel.set(flowX * 0.75, flowY * 0.75, flowZ * 0.75).sub(vel).sub(tmp.crossVectors(omW, at));
+      const o = foil(rel.dot(f), rel.dot(r), delta, 0.5 * RHO * area * depth, FOIL);
+      this.pushBody(o.x, o.z, at);
+      return Math.hypot(o.x, o.z);
+    };
+    under(0, -1.15, 1.7, 0);
+    this.strain('rudder', under(-4.3, -0.75, 0.6, this.rudder) / LIMIT.rudder, dt, () => {
+      this.jam = this.rudder;
+      return `Rudder jammed ${Math.abs(this.rudder / DEG).toFixed(0)}° to ${this.rudder < 0 ? 'port' : 'starboard'}`;
+    });
+
+    // Sails
+    env.wind(pos.x, pos.z, wind);
+    this.arm(1, 10, 0, at);
+    rel.copy(wind).sub(vel);
+    this.aw.speed = Math.hypot(rel.dot(f), rel.dot(r));
+    this.aw.angle = Math.atan2(-rel.dot(r), -rel.dot(f));
+    let tipping = 0;
+    for (const [sail, name] of [[this.main, 'main'], [this.jib, 'jib']] as const) {
+      const set = parts.rig.health === 0 ? 0 : sail.reefs[sail.reef];
+      const torn = parts[name].health === 0;
+      const area = sail.area * set * (torn ? 0.12 : 1);
+      parts[name].load = 0;
+      this.arm(sail.x, 1.8 + (sail.y - 1.8) * Math.sqrt(sail.reefs[sail.reef]), 0, at);
+      const height = pos.y + at.y;
+      rel.copy(wind).multiplyScalar((clamp(height, 1, 15) / 10) ** 0.11).sub(vel).sub(tmp.crossVectors(omW, at));
+      const wx = rel.dot(f), wz = rel.dot(r);
+      const V = Math.hypot(wx, wz);
+      sail.free = Math.atan2(wz, -wx);
+      // Slightly by the lee the sail stays put. Further round and it gybes.
+      if (sail.free * sail.angle < 0 && Math.abs(sail.free) > Math.PI - 0.25) sail.free = Math.sign(sail.angle) * Math.PI;
+      if (this.autoTrim) {
+        const spill = Math.max(0, Math.abs(this.heel) - 22 * DEG) * 1.5;
+        const want = clamp(Math.abs(sail.free) - 20 * DEG + spill, sail.min, sail.max);
+        sail.sheet += clamp(want - sail.sheet, -0.4 * dt, 0.6 * dt);
+      }
+      sail.sheet = clamp(sail.sheet, sail.min, sail.max);
+      const before = sail.angle;
+      sail.angle += (clamp(sail.free, -sail.sheet, sail.sheet) - sail.angle) * Math.min(1, dt * clamp(V, 0.5, 8));
+      sail.aoa = Math.abs(sail.free) - Math.abs(sail.angle);
+      if (area === 0 || height < 0.5) continue;
+      // The boom slams across in a gybe. Hauling the sheet in first takes the violence out of it.
+      if (name === 'main' && before * sail.angle < 0 && Math.abs(sail.free) > 1.8 && !torn) {
+        const shock = (V / 15) ** 2 * set * (sail.sheet / sail.max) ** 2 * 0.6;
+        if (shock > 0.1) {
+          this.note(`Crash gybe in ${kn()}`);
+          this.damage('rig', shock, () => 'Mast came down in the gybe');
+        }
+      }
+      const blanket = sail === this.jib && this.main.reef < 3 ? 1 - 0.6 * smoothstep(140 * DEG, 165 * DEG, Math.abs(sail.free)) : 1;
+      const o = foil(wx, wz, sail.angle, 0.5 * AIR * area * blanket, SAIL);
+      this.pushBody(o.x, o.z, at);
+      const force = Math.hypot(o.x, o.z);
+      tipping += force * (at.y > 0 ? Math.hypot(at.x, at.y, at.z) : 0);
+      if (torn) continue;
+      const flapping = sail.aoa < 4 * DEG ? (0.5 * AIR * V * V * set) / LIMIT.flog : 0;
+      this.strain(name, Math.max(force / sail.area / LIMIT.sail, flapping), dt,
+        () => `${PART_LABEL[name]} ${flapping ? 'flogged itself to pieces' : 'blew out'} in ${kn()} (${reefName(sail).toLowerCase()})`);
+    }
+    if (parts.rig.health > 0) this.strain('rig', tipping / LIMIT.rig, dt, () => `Mast came down in ${kn()}`);
+
+    // Windage of hull, mast and rigging
+    this.arm(0, 2.5, 0, at);
+    rel.copy(wind).multiplyScalar(0.85).sub(vel);
+    const V = rel.length();
+    this.pushBody(0.5 * AIR * 4 * V * rel.dot(f), 0.5 * AIR * 12 * V * rel.dot(r), at);
+
+    // Integrate. The hull drags some water with it, more sideways and vertically than ahead.
+    const M = MASS + this.cargo + RHO * this.flood;
+    const ax = F.dot(f) / (M * (1 + 0.05 * wet));
+    const ay = F.dot(u) / (M * (1 + 0.8 * wet));
+    const az = F.dot(r) / (M * (1 + 0.5 * wet));
+    vel.addScaledVector(f, ax * dt).addScaledVector(u, ay * dt).addScaledVector(r, az * dt);
+    pos.addScaledVector(vel, dt);
+
+    const o = this.om, I = INERTIA;
+    const tx = T.dot(f) - o.y * o.z * (I.z - I.y);
+    const ty = T.dot(u) - o.z * o.x * (I.x - I.z);
+    const tz = T.dot(r) - o.x * o.y * (I.y - I.x);
+    o.x += (tx / I.x) * dt;
+    o.y += (ty / I.y) * dt;
+    o.z += (tz / I.z) * dt;
+    const a = o.length() * dt;
+    if (a > 1e-9) this.q.multiply(dq.setFromAxisAngle(tmp.copy(o).normalize(), a)).normalize();
+    this.axes();
+  }
+}
+const at = new Vector3(), rel = new Vector3(), tmp = new Vector3(), omW = new Vector3(), wind = new Vector3();
+const dq = new Quaternion();
+const spot = newWater();
+const normal = new Vector3();
+
+export const MAX_RUDDER = 35 * DEG;
+/** Rudder angle that steers towards a heading. */
+export const helm = (b: Boat, heading: number) =>
+  clamp(1.2 * wrap(heading - b.heading) + 1.5 * b.om.y, -MAX_RUDDER, MAX_RUDDER);
