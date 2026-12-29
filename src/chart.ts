@@ -1,9 +1,9 @@
 // The chart: land, shoals, buoys, ports, and where you are.
 import { type Boat } from './sim.ts';
-import { HEIGHT, MARKS, PORTS, REEF, WORLD } from './world.ts';
+import { HEIGHT, MARKS, PORTS, REEF, REEFS, WORLD } from './world.ts';
 
 // Crop the empty sea round the edges of the map.
-const VIEW = { x0: 200, z0: -2500, w: 4100, h: 2900 };
+const VIEW = { x0: -400, z0: -4700, w: 6400 };
 
 export class Chart {
   private g: CanvasRenderingContext2D;
@@ -39,22 +39,22 @@ export class Chart {
     for (const r of REEF) {
       const x = this.x(r.x), y = this.y(r.z);
       g.beginPath();
-      g.moveTo(x - 5, y); g.lineTo(x + 5, y);
-      g.moveTo(x, y - 5); g.lineTo(x, y + 5);
+      g.moveTo(x - 4, y); g.lineTo(x + 4, y);
+      g.moveTo(x, y - 4); g.lineTo(x, y + 4);
       g.stroke();
     }
     g.fillStyle = '#14242b';
     g.font = '600 17px "Segoe UI", sans-serif';
     g.textAlign = 'center';
-    for (const p of PORTS) g.fillText(p.name, Math.min(canvas.width - 48, Math.max(52, this.x(p.x))), this.y(p.z) - 14);
+    for (const p of PORTS) g.fillText(p.name, Math.min(canvas.width - 52, Math.max(56, this.x(p.x))), this.y(p.z) - 14);
     g.font = '14px "Segoe UI", sans-serif';
-    g.fillText('The Combs', this.x((PORTS[0].x + PORTS[1].x) / 2), this.y((PORTS[0].z + PORTS[1].z) / 2) - 40);
+    for (const f of REEFS) g.fillText(f.name, this.x(f.x), this.y(f.z) - 38);
   }
 
   private x(x: number) { return (x - VIEW.x0) * this.k; }
   private y(z: number) { return (z - VIEW.z0) * this.k; }
 
-  draw(b: Boat, windFrom: number, dest: { x: number; z: number } | null) {
+  draw(b: Boat, windFrom: number, dest: { x: number; z: number } | undefined) {
     const { g } = this;
     g.drawImage(this.base, 0, 0);
     if (dest) {

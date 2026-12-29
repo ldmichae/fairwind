@@ -1,17 +1,19 @@
 // A contract, its weather, and how it ends. No rendering.
 import { type Boat, DEG, type Env, KN, wrap } from './sim.ts';
-import { BERTH, type Port, PORTS } from './world.ts';
+import { BERTH, type Port } from './world.ts';
 
 type Spell = { t: number; kn: number; from: number };
 /** A front passes: the wind builds and swings. The forecast knows roughly how, less surely further ahead. */
 export class Weather {
   forecast: (Spell & { sure: number })[];
+  peak: number; // kn
   private truth: Spell[];
 
-  constructor(rand = Math.random) {
-    const start = 11 + rand() * 4, peak = 21 + rand() * 11, from = rand() * 2 * Math.PI, veer = (20 + rand() * 50) * DEG;
+  constructor(rand: () => number) {
+    const start = 11 + rand() * 4, from = rand() * 2 * Math.PI, veer = (20 + rand() * 50) * DEG;
+    this.peak = 15 + rand() * 18;
     const shape = [0, 0.35, 1, 0.75];
-    this.forecast = shape.map((s, i) => ({ t: i * 900, kn: start + (peak - start) * s, from: from + (veer * i) / 3, sure: 1 + 1.5 * i }));
+    this.forecast = shape.map((s, i) => ({ t: i * 900, kn: start + (this.peak - start) * s, from: from + (veer * i) / 3, sure: 1 + 1.5 * i }));
     this.truth = this.forecast.map((f, i) => ({ t: f.t, kn: f.kn + (rand() * 2 - 1) * f.sure, from: f.from + (rand() * 2 - 1) * 9 * i * DEG }));
   }
 
@@ -27,39 +29,52 @@ export class Weather {
   }
 }
 
+export type Contract = {
+  from: Port;
+  to: Port;
+  goods: string;
+  kg: number;
+  fragile: number; // how fast it suffers, 1 is ordinary
+  passengers: boolean; // people mind leaning over long before crates do
+  pay: number;
+  limit: number; // seconds
+};
+/** Heel at which the load starts to suffer, degrees. */
+export const steady = (c: Contract) => (c.passengers ? 24 : 35);
+export const legMiles = (a: Port, b: Port) => Math.hypot(a.x - b.x, a.z - b.z) / 1852;
+
 export class Job {
-  from: Port = PORTS[0];
-  to: Port = PORTS[1];
-  goods = 'Lamp glass and tinned fish';
-  kg = 1200;
-  pay = 480;
-  limit = 45 * 60;
+  c: Contract;
   weather: Weather;
   time = 0;
-  cargo = 1; // condition, 1 to 0
+  cargo = 1; // condition of the goods, or goodwill of the passengers, 1 to 0
   status: 'sailing' | 'delivered' | 'sunk' | 'late' | 'ruined' = 'sailing';
   private alongside = 0;
 
-  constructor(rand = Math.random) { this.weather = new Weather(rand); }
+  constructor(c: Contract, weather: Weather) {
+    this.c = c;
+    this.weather = weather;
+  }
 
-  get earned() { return this.status === 'delivered' ? Math.round(this.pay * this.cargo) : 0; }
-  distance(b: Boat) { return Math.hypot(this.to.x - b.pos.x, this.to.z - b.pos.z); }
+  get earned() { return this.status === 'delivered' ? Math.round(this.c.pay * this.cargo) : 0; }
+  distance(b: Boat) { return Math.hypot(this.c.to.x - b.pos.x, this.c.to.z - b.pos.z); }
 
   update(dt: number, b: Boat, env: Env) {
     if (this.status !== 'sailing') return;
     this.time += dt;
     this.weather.apply(env, this.time);
-    // Cargo tumbles when the boat lies over, and spoils when the hold floods.
-    const over = Math.abs(b.heel) / DEG - 35;
-    if (over > 0) this.cargo -= (over / 25) * 0.04 * dt;
+    // Crates tumble and people suffer when the boat lies over. Nobody likes a flooded hold.
+    const over = Math.max(0, Math.abs(b.heel) / DEG - steady(this.c)) / 25;
+    this.cargo -= over * (this.c.passengers ? 0.004 : 0.04) * this.c.fragile * dt;
     if (b.flood > 1.5) this.cargo -= 0.01 * dt;
     this.cargo = Math.max(0, this.cargo);
 
     this.alongside = this.distance(b) < BERTH && b.vel.length() < 2.5 * KN ? this.alongside + dt : 0;
     if (b.sunk) this.status = 'sunk';
-    else if (this.cargo < 0.25) this.status = 'ruined';
+    // A boat on her side or swamped has bigger problems: let her recover or go down first.
+    else if (this.cargo < 0.25 && Math.abs(b.heel) < 60 * DEG && b.flood < 3) this.status = 'ruined';
     else if (this.alongside > 3) this.status = 'delivered';
-    else if (this.time > this.limit) this.status = 'late';
+    else if (this.time > this.c.limit) this.status = 'late';
   }
 }
 

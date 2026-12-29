@@ -1,0 +1,112 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EXCESS, PARTS, PATCH, PLANS, SAVINGS, TOW, board, giveUp, newCareer, parse, price, quote, repair, settle, wait } from './career.ts';
+import { Job } from './job.ts';
+import { Boat, LIMITS, STOCK } from './sim.ts';
+import { embark, skipper } from './testkit.ts';
+import { PORTS } from './world.ts';
+
+const finished = (status: Job['status'], cargo = 1) => {
+  const c = newCareer(5), { weather, contracts } = board(c), job = new Job(contracts[1], weather);
+  job.status = status;
+  job.cargo = cargo;
+  return { c, job, boat: new Boat() };
+};
+
+test('every port, every day, offers three sane contracts and an easy one first', () => {
+  for (let port = 0; port < PORTS.length; port++)
+    for (let day = 1; day < 40; day++) {
+      const { contracts } = board({ ...newCareer(day * 7), day, port });
+      assert.equal(contracts.length, 3);
+      for (const k of contracts) {
+        assert.ok(k.from === PORTS[port] && k.to !== k.from && k.pay > 80 && k.pay < 1200 && k.limit >= 30 * 60, JSON.stringify(k));
+        assert.ok(contracts[0].pay < k.pay || k === contracts[0]);
+      }
+      assert.notEqual(contracts[1].to, contracts[2].to);
+    }
+});
+
+test('reloading does not change the offers, a new day does', () => {
+  const c = newCareer(9), offers = () => JSON.stringify(board(parse(JSON.stringify(c))!));
+  const today = offers();
+  assert.equal(offers(), today);
+  wait(c);
+  assert.notEqual(offers(), today);
+});
+
+test('delivering pays, moves you and wears the boat', () => {
+  const { c, job, boat } = finished('delivered', 0.5);
+  boat.parts.main.health = 0.6;
+  assert.equal(settle(c, job, boat), Math.round(job.c.pay / 2));
+  assert.deepEqual([c.money, c.port, c.day, c.parts.main], [250 + job.earned, PORTS.indexOf(job.c.to), 2, 0.6]);
+});
+
+test('sinking costs the excess, even into debt, and you keep a usable boat', () => {
+  const { c, job, boat } = finished('sunk');
+  for (const n of PARTS) boat.parts[n].health = 0;
+  c.parts.rig = 0.4;
+  settle(c, job, boat);
+  assert.deepEqual([c.money, c.port], [250 - EXCESS, 0]);
+  assert.deepEqual([c.parts.main, c.parts.rig, c.parts.hull], [0.7, 0.4, PATCH.hull], 'sinking never improves worn gear');
+  const before = { ...c.parts };
+  repair(c, 'hull'); // no credit
+  assert.deepEqual([c.parts, c.money], [before, 250 - EXCESS]);
+  wait(c);
+  assert.equal(c.money, 250 - EXCESS, 'waiting is free when broke');
+  assert.ok(parse(JSON.stringify(c)), 'a debt can be saved');
+});
+
+test('broken gear comes home patched, never missing', () => {
+  const { c, boat } = finished('sailing');
+  boat.parts.rig.health = 0;
+  giveUp(c, boat);
+  assert.deepEqual([c.money, c.port], [250 - TOW, 0]);
+  assert.ok(c.parts.rig > 0 && c.parts.rig < 0.2);
+});
+
+test('repairs charge what they quote, go as far as the money, and cost more once broken', () => {
+  const c = newCareer(1);
+  c.money = 5000;
+  c.parts.main = 0.5;
+  const { bill } = quote(c, 'main');
+  repair(c, 'main');
+  assert.deepEqual([c.parts.main, c.money], [1, 5000 - bill]);
+  assert.equal(quote(c, 'main').bill, 0);
+
+  c.money = 100;
+  c.parts.hull = 0.5;
+  repair(c, 'hull');
+  assert.ok(c.parts.hull > 0.6 && c.parts.hull < 1 && c.money >= 0 && Number.isInteger(c.money));
+
+  const cost = (h: number) => { c.parts.rig = h; return quote(c, 'rig').bill; };
+  assert.ok(cost(0.15) - cost(0.3) > 2 * (cost(0.3) - cost(0.45)));
+});
+
+test('broke, with every part patched, you can still finish the easy job', (t) => {
+  const { weather, contracts } = board(newCareer(11)), { env, job, boat } = embark(contracts[0], weather);
+  for (const n of PARTS) boat.parts[n].health = PATCH[n];
+  skipper(job, boat, env);
+  t.diagnostic(`${job.status}, peak ${weather.peak.toFixed(0)} kn, ${(boat.flood * 1000).toFixed(0)} L aboard, ${boat.log.map((l) => l.text).join('; ')}`);
+  assert.equal(job.status, 'delivered');
+});
+
+test('the boat you design is paid for out of your savings, even into debt', () => {
+  assert.equal(newCareer(1).money, 250);
+  const top = { ...STOCK, beam: LIMITS.beam[1], draft: LIMITS.draft[1], ballast: LIMITS.ballast[1], sail: LIMITS.sail[1] };
+  assert.ok(price(top) > SAVINGS);
+  const owing = newCareer(1, top);
+  assert.deepEqual([owing.money, parse(JSON.stringify(owing))], [SAVINGS - price(top), owing]);
+  for (const { spec } of PLANS) assert.deepEqual(parse(JSON.stringify(newCareer(1, spec)))?.boat, spec);
+});
+
+test('a career saved before boats could be designed still loads', () => {
+  const { boat: _, ...old } = newCareer(4);
+  assert.deepEqual(parse(JSON.stringify(old))?.boat, STOCK);
+});
+
+test('nonsense saves are refused', () => {
+  const good = newCareer(3);
+  assert.deepEqual(parse(JSON.stringify(good)), good);
+  for (const bad of [null, '', '{', 'null', '{}', JSON.stringify({ ...good, port: 9 }), JSON.stringify({ ...good, money: '1e9' }), JSON.stringify({ ...good, version: 2 }), JSON.stringify({ ...good, boat: { ...STOCK, beam: 40 } }), JSON.stringify({ ...good, boat: { ...STOCK, paint: 'red' } }), JSON.stringify({ ...good, boat: null, port: -1 }), JSON.stringify({ ...good, parts: { main: 1 } })])
+    assert.equal(parse(bad), null, String(bad));
+});

@@ -1,7 +1,7 @@
-// The map: islands, rocks, two harbours and the buoys that mark them. No rendering.
+// The map: islands, rocks, five harbours and the buoys that mark them. No rendering.
 import type { Seabed } from './sim.ts';
 
-export const WORLD = { x0: -1700, z0: -3900, cell: 10, nx: 810, nz: 630 };
+export const WORLD = { x0: -1700, z0: -5900, cell: 10, nx: 920, nz: 1040 };
 const { x0, z0, cell, nx, nz } = WORLD;
 const DEEP = -38;
 
@@ -22,7 +22,10 @@ const ISLANDS = [
   { x: 0, z: 0, r: 900, h: 110 },
   { x: 4600, z: -1500, r: 1050, h: 190 },
   { x: 1500, z: 950, r: 300, h: 40 },
-  { x: 3000, z: -2700, r: 420, h: 70 },
+  { x: 1500, z: -2300, r: 300, h: 45 },
+  { x: 1800, z: 2900, r: 520, h: 80 },
+  { x: 2300, z: -4300, r: 560, h: 120 },
+  { x: 5600, z: 2000, r: 650, h: 90 },
 ];
 function land(x: number, z: number) {
   let h = DEEP;
@@ -41,7 +44,7 @@ export type Port = {
   out: number; // compass heading from the berth to open water
   ux: number; uz: number; // the same as a unit vector
 };
-export const BERTH = 60; // m, radius that counts as arrived
+export const BERTH = 80; // m, radius that counts as arrived
 const BASIN = 85, CHANNEL = 750;
 
 function port(name: string, island: { x: number; z: number }, out: number): Port {
@@ -51,14 +54,27 @@ function port(name: string, island: { x: number; z: number }, out: number): Port
   return { name, x: island.x + ux * (d + 25), z: island.z + uz * (d + 25), out, ux, uz };
 }
 const deg = Math.PI / 180;
-export const PORTS = [port('Port Merrow', ISLANDS[0], 95 * deg), port('Skarhaven', ISLANDS[1], 262 * deg)] as const;
+export const PORTS: readonly Port[] = [
+  port('Port Merrow', ISLANDS[0], 95 * deg), port('Skarhaven', ISLANDS[1], 262 * deg), port('St. Aldric', ISLANDS[4], 20 * deg),
+  port('Gannet Sound', ISLANDS[5], 150 * deg), port('Eastry', ISLANDS[6], 285 * deg),
+];
 
-/** The Combs: a reef across the direct line between the ports. Two of its rocks never break the surface. */
-const MID = { x: (PORTS[0].x + PORTS[1].x) / 2, z: (PORTS[0].z + PORTS[1].z) / 2 };
-export const REEF = [
-  { x: -200, z: -190, r: 42, h: 5 }, { x: -100, z: -90, r: 34, h: -0.9 }, { x: 0, z: 0, r: 46, h: 7 },
-  { x: 90, z: 100, r: 36, h: 3 }, { x: 180, z: -40, r: 34, h: -1.1 }, { x: 60, z: -130, r: 40, h: 4 },
-].map((r) => ({ ...r, x: MID.x + r.x, z: MID.z + r.z }));
+/** Rocks between the ports. Those with a negative height never break the surface. Offsets are from the reef's centre. */
+export const REEFS = [
+  {
+    name: 'The Combs', // across the direct line from Port Merrow to Skarhaven
+    x: (PORTS[0].x + PORTS[1].x) / 2, z: (PORTS[0].z + PORTS[1].z) / 2,
+    rocks: [[-200, -190, 42, 5], [-100, -90, 34, -0.9], [0, 0, 46, 7], [90, 100, 36, 3], [180, -40, 34, -1.1], [60, -130, 40, 4]],
+    buoys: [[0, -350], [30, 260], [-330, -240], [330, -10]],
+  },
+  {
+    name: 'The Sow', // and from Skarhaven to Eastry
+    x: (PORTS[1].x + PORTS[4].x) / 2, z: (PORTS[1].z + PORTS[4].z) / 2,
+    rocks: [[0, 0, 60, 9], [110, 60, 34, -0.8], [-90, 70, 36, 2]],
+    buoys: [[0, -200], [-230, 80], [250, 80], [10, 230]],
+  },
+];
+export const REEF = REEFS.flatMap((f) => f.rocks.map(([x, z, r, h]) => ({ x: f.x + x, z: f.z + z, r, h })));
 
 /** Distance from the dredged line that runs from the berth out to sea. */
 function offChannel(p: Port, x: number, z: number) {
@@ -100,7 +116,7 @@ export const seabed: Seabed = {
 };
 
 export type Mark = { x: number; z: number; kind: 'red' | 'green' | 'danger' | 'berth' };
-export const MARKS: Mark[] = [[0, -350], [30, 260], [-330, -240], [330, -10]].map(([x, z]) => ({ x: MID.x + x, z: MID.z + z, kind: 'danger' as const }));
+export const MARKS: Mark[] = REEFS.flatMap((f) => f.buoys.map(([x, z]) => ({ x: f.x + x, z: f.z + z, kind: 'danger' as const })));
 for (const p of PORTS) {
   // Coming in from sea: red to port, green to starboard.
   for (const d of [250, 500, 750]) {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Quaternion, Vector3 } from 'three';
-import { Boat, CG, DEG, DT, Env, KN, newWater, wrap } from './sim.ts';
+import { Boat, DEG, DT, Env, KN, newWater, wrap } from './sim.ts';
 import { run } from './testkit.ts';
 
 const calm = () => new Env({ windKn: 0, gust: 0 });
@@ -9,7 +9,7 @@ const calm = () => new Env({ windKn: 0, gust: 0 });
 test('floats level near its designed waterline', () => {
   const b = new Boat();
   run(b, calm(), 20);
-  assert.ok(Math.abs(b.pos.y - CG.y) < 0.12, `sits ${(b.pos.y - CG.y).toFixed(3)} m off its lines`);
+  assert.ok(Math.abs(b.pos.y - b.design.cg.y) < 0.12, `sits ${(b.pos.y - b.design.cg.y).toFixed(3)} m off its lines`);
   assert.ok(Math.abs(b.heel) < DEG);
   assert.ok(Math.abs(b.f.y) < 0.035, `trim ${(Math.asin(b.f.y) / DEG).toFixed(1)} deg`);
 });

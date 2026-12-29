@@ -11,17 +11,19 @@ test('every edge of the map is open water', () => {
   for (let j = 0; j < nz; j++) assert.ok(HEIGHT[j * nx] < -20 && HEIGHT[j * nx + nx - 1] < -20);
 });
 
-test('a deep-water route joins the ports, but the direct line crosses the reef', () => {
+test('deep water joins every port, but the direct line from Merrow to Skarhaven crosses the reef', () => {
   const at = (p: { x: number; z: number }) => Math.round((p.z - z0) / cell) * nx + Math.round((p.x - x0) / cell);
   const [a, b] = PORTS;
   const seen = new Uint8Array(nx * nz), queue = [at(a)];
   for (const n of queue) for (const m of [n - 1, n + 1, n - nx, n + nx]) if (!seen[m] && HEIGHT[m] < -4) { seen[m] = 1; queue.push(m); }
-  assert.ok(seen[at(b)]);
+  for (const p of PORTS) assert.ok(seen[at(p)], p.name);
   let shallowest = -99;
   for (let s = 0; s <= 1; s += 0.001) shallowest = Math.max(shallowest, seabed.ground(a.x + (b.x - a.x) * s, a.z + (b.z - a.z) * s));
   assert.ok(shallowest > -1.5, `least depth on the direct line ${-shallowest}`);
-  const miles = Math.hypot(b.x - a.x, b.z - a.z) / 1852;
-  assert.ok(miles > 1.5 && miles < 3, `${miles.toFixed(1)} miles`);
+  for (const p of PORTS) {
+    const near = Math.min(...PORTS.filter((o) => o !== p).map((o) => Math.hypot(o.x - p.x, o.z - p.z) / 1852));
+    assert.ok(near > 1.2 && near < 2.5, `${p.name}: nearest port ${near.toFixed(1)} miles`);
+  }
 });
 
 test('buoys float', () => { for (const m of MARKS) assert.ok(seabed.ground(m.x, m.z) < -2, JSON.stringify(m)); });

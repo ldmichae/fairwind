@@ -1,20 +1,30 @@
 import * as THREE from 'three';
+import { DUES, EXCESS, PARTS, PLANS, SAVINGS, TOW, board, giveUp, load, newCareer, price, quote, repair, save, settle, wait } from './career.ts';
 import { Chart } from './chart.ts';
-import { Job, depart } from './job.ts';
+import { type Contract, Job, type Weather, depart, legMiles, steady } from './job.ts';
 import { Land, fog } from './land.ts';
 import { BoatModel } from './model.ts';
 import { Ocean, SUN, Wake } from './ocean.ts';
-import { Boat, DEG, DT, Env, HULL_VOL, KN, MAX_RUDDER, PART_LABEL, type PartName, helm, newWater, reefName, wrap } from './sim.ts';
+import { Boat, DEG, DT, type Design, Env, KN, LIMITS, MAX_RUDDER, PART_LABEL, type PartName, type Spec, build, helm, newWater, reefName, wrap } from './sim.ts';
 import { BERTH, PORTS, seabed } from './world.ts';
 
 const $ = (id: string) => document.getElementById(id)!;
 const clamp = THREE.MathUtils.clamp;
+const crowns = (n: number) => `${n.toLocaleString('en')} crowns`;
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, content = '', ...children: Node[]) => {
+  const e = document.createElement(tag);
+  if (content) e.textContent = content;
+  e.append(...children);
+  return e;
+};
 
 const env = new Env({ windKn: 14 });
 env.seabed = seabed;
-let boat = new Boat();
-let job = new Job();
-let working = false; // on the contract, rather than sailing for fun
+const saved = load();
+let career = saved ?? newCareer(Math.floor(Math.random() * 1e9));
+let design = build(career.boat);
+let boat = new Boat(undefined, design);
+let job: Job | null = null; // null when sailing for fun
 let hold: number | null = null; // heading being held
 
 // --- Scene ---
@@ -26,7 +36,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 9000);
 const ocean = new Ocean();
 const wake = new Wake();
-const model = new BoatModel();
+let model = new BoatModel(design);
 const land = new Land();
 const chart = new Chart(document.querySelector('#chart canvas')!);
 scene.fog = fog;
@@ -49,48 +59,153 @@ const lost = $('lost') as HTMLDialogElement;
 lost.addEventListener('cancel', (e) => e.preventDefault());
 const menu = $('menu') as HTMLDialogElement; // Esc closes it too, which the browser does for us
 $('resume').addEventListener('click', () => menu.close());
-$('quit').addEventListener('click', () => { menu.close(); reset(); });
+$('quit').addEventListener('click', () => {
+  menu.close();
+  if (job) {
+    giveUp(career, boat);
+    enterPort(`You gave up the contract and paid ${TOW} crowns for a tow back to ${PORTS[career.port].name}.`);
+  } else enterPort();
+});
 $('restart').addEventListener('click', () => {
   menu.close();
-  if (!working) return launch();
-  const { weather } = job;
-  job = new Job();
-  job.weather = weather;
-  begin();
+  if (job) begin(job.c, job.weather);
+  else launch();
 });
-function begin() {
-  working = true;
-  job.weather.apply(env, 0);
+/** Cast off on a contract. The career only changes when the trip is over, so this also restarts one. */
+function begin(c: Contract, weather: Weather) {
+  job = new Job(c, weather);
+  weather.apply(env, 0);
   // The sea has had all night to settle to this wind.
   env.seaKn = env.windKn;
   env.seaFrom = env.windFrom;
   launch();
-  boat.cargo = job.kg;
+  boat.cargo = c.kg;
+  for (const name of PARTS) boat.parts[name].health = career.parts[name];
 }
-$('take').addEventListener('click', () => { begin(); brief.close(); });
+function launch() {
+  boat = new Boat(undefined, design);
+  depart(boat, PORTS[career.port], env);
+  hold = null;
+  wake.clear();
+  if (!plan.open) camYaw = boat.heading;
+}
 $('free').addEventListener('click', () => {
   for (const s of document.querySelectorAll('#conditions input')) s.dispatchEvent(new Event('input'));
   launch();
   brief.close();
 });
-$('again').addEventListener('click', () => reset());
+$('wait').addEventListener('click', () => { wait(career); enterPort(); });
+$('anew').addEventListener('click', () => { brief.close(); draw(); });
+
+// --- Designing a boat ---
+const plan = $('plan') as HTMLDialogElement;
+const field = (id: string) => $(`p-${id}`) as HTMLInputElement;
+const SIZES = Object.keys(LIMITS) as (keyof typeof LIMITS)[];
+const UNIT = { beam: 'm', draft: 'm', ballast: 'kg', sail: 'm²' };
+for (const k of SIZES) [field(k).min, field(k).max] = LIMITS[k].map(String);
+function refit(spec: Spec) {
+  design = build(spec);
+  scene.remove(model.group);
+  model.dispose();
+  model = new BoatModel(design);
+  scene.add(model.group);
+  launch();
+}
+const drawn = (): Spec => ({
+  name: field('name').value.trim() || 'Unnamed', paint: field('paint').value, canvas: field('canvas').value,
+  beam: +field('beam').value, draft: +field('draft').value, ballast: +field('ballast').value, sail: +field('sail').value,
+});
+/** Show the design as it stands, and send it out on trial. */
+function redraw() {
+  const spec = drawn();
+  for (const k of SIZES) $(`p-${k}-o`).textContent = `${spec[k].toLocaleString('en')} ${UNIT[k]}`;
+  $('t-price').textContent = crowns(price(spec));
+  const left = SAVINGS - price(spec);
+  $('t-left').textContent = left < 0 ? 'You start in debt' : 'Left in your purse';
+  $('t-purse').textContent = crowns(Math.abs(left));
+  $('t-purse').className = left < 0 ? 'bad' : '';
+  refit(spec);
+  // A breeze for the picture
+  boat.main.angle = boat.jib.angle = boat.main.aoa = boat.jib.aoa = 0.35;
+  boat.aw.speed = 6;
+  for (const id of ['t-up', 't-across', 't-lean', 't-right']) verdict(id, '…');
+  trial = seaTrial(design);
+}
+const planButtons = PLANS.map(({ title, about, spec }) => {
+  const b = el('button', title);
+  b.className = 'plain';
+  b.addEventListener('click', () => start(spec, about, b));
+  return b;
+});
+$('plans').append(...planButtons);
+function start(spec: Spec, about: string, button: HTMLElement) {
+  for (const b of planButtons) b.setAttribute('aria-pressed', String(b === button));
+  $('about').textContent = about;
+  for (const k of ['name', 'paint', 'canvas', ...SIZES] as const) field(k).value = String(spec[k]);
+  redraw();
+}
+for (const k of ['paint', 'canvas', ...SIZES]) field(k).addEventListener('input', redraw);
+const verdict = (id: string, words: string, bad = false) => { $(id).textContent = words; $(id).className = bad ? 'bad' : ''; };
+/** Sail the design for real, a little each frame, and report what it did. */
+function* seaTrial(d: Design) {
+  for (const [id, wind, off] of [['t-up', 12, 48], ['t-across', 12, 90], ['t-lean', 20, 60]] as const) {
+    const sea = new Env({ windKn: wind, gust: 0, fetchKm: 5 }), b = new Boat(off * DEG, d);
+    b.vel.copy(b.f).multiplyScalar(5.5 * KN); // already under way, to save time
+    let speed = 0, heel = 0, n = 0;
+    while (b.time < 22 && !b.sunk && Math.abs(b.heel) < 100 * DEG) {
+      b.rudder = helm(b, off * DEG);
+      sea.update(DT, b.pos.x, b.pos.z);
+      if (id === 't-lean') b.autoTrim = b.time < 6; // then hold the sheets, so the trim does not hide the lean
+      b.step(DT, sea);
+      if (b.time > 14) { speed += b.speed; heel += Math.abs(b.heel); n++; }
+      yield;
+    }
+    if (b.time < 22) verdict(id, b.sunk ? 'Sinks' : 'Rolls over', true);
+    else if (id === 't-lean') verdict(id, `${Math.round(heel / n / DEG)}°`, heel / n > 45 * DEG);
+    else verdict(id, `${(speed / n / KN).toFixed(1)} kn`, speed / n < 2 * KN);
+  }
+  // Push her past flat in still water, sails down, and see whether she gets up again.
+  const pond = new Env({ windKn: 0, gust: 0 }), b = new Boat(0, d);
+  b.main.reef = 3;
+  b.jib.reef = 2;
+  b.q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 120 * DEG));
+  while (b.time < 14) { b.step(DT, pond); yield; }
+  const up = Math.abs(b.heel) < 20 * DEG;
+  verdict('t-right', up ? 'Gets up again' : 'Stays down', !up);
+}
+let trial: Generator<void> | null = null;
+function draw() {
+  document.body.classList.add('designing');
+  $('keep').hidden = !started;
+  start(PLANS[0].spec, PLANS[0].about, planButtons[0]);
+  plan.showModal();
+}
+function endDrawing() {
+  trial = null;
+  plan.close();
+  document.body.classList.remove('designing');
+  refit(career.boat);
+  enterPort();
+}
+let started = !!saved; // whether there is a career to go back to
+$('commission').addEventListener('click', () => {
+  career = newCareer(Math.floor(Math.random() * 1e9), drawn());
+  started = true;
+  endDrawing();
+});
+$('keep').addEventListener('click', endDrawing);
+plan.addEventListener('cancel', (e) => { e.preventDefault(); if (started) endDrawing(); });
+$('again').addEventListener('click', () => { lost.close(); enterPort(); });
 const brief = $('brief') as HTMLDialogElement;
 brief.addEventListener('cancel', (e) => e.preventDefault());
-/** Back at the first port, looking at a new contract. */
-function reset() {
-  lost.close();
-  working = false;
-  job = new Job();
+/** Tie up in the current port and look at what is on offer. */
+function enterPort(news = '') {
+  job = null;
+  if (!save(career)) news += ' This browser will not store your progress, so it lasts until you close the page.';
+  $('news').textContent = news;
   launch();
-  offer();
+  showPort();
   if (!brief.open) brief.showModal();
-}
-function launch() {
-  boat = new Boat();
-  depart(boat, PORTS[0], env);
-  hold = null;
-  wake.clear();
-  camYaw = boat.heading;
 }
 const dropped = () => boat.main.reef === boat.main.reefs.length - 1 && boat.jib.reef === boat.jib.reefs.length - 1;
 const press: Record<string, () => void> = {
@@ -106,9 +221,10 @@ const press: Record<string, () => void> = {
   KeyC: () => { view = (view + 1) % 3; },
   Escape: () => {
     held.clear();
-    $('menu-text').textContent = working
-      ? 'Restart sails this contract again from port with the same forecast. Quit gives it up and shows you a new one.'
-      : 'Restart puts you back in port. Quit takes you to the contract.';
+    $('menu-text').textContent = job
+      ? `Restart sails this contract again from port, undoing any damage. Giving up costs ${TOW} crowns for a tow, and the damage stays.`
+      : 'Restart puts you back at the quay. Nothing you break while just sailing counts.';
+    $('quit').textContent = job ? 'Give up' : 'Back to port';
     menu.showModal();
   },
 };
@@ -116,9 +232,10 @@ addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if ((e.target as HTMLElement).tagName === 'SUMMARY' && e.code === 'Space') return;
   if (e.target instanceof HTMLInputElement && e.code.startsWith('Arrow')) return;
-  // Without this the browser would close the pause menu with the same press, or a held key, that opened it.
-  if (e.code === 'Escape' && (!menu.open || e.repeat)) e.preventDefault();
-  if (lost.open || brief.open || menu.open) return;
+  // Without this the browser would close the pause menu with the same press, or a held key, that opened it,
+  // and would close screens that need an answer.
+  if (e.code === 'Escape' && (!(menu.open || (plan.open && started)) || e.repeat)) e.preventDefault();
+  if (lost.open || brief.open || menu.open || plan.open) return;
   if (e.code === 'Space') e.preventDefault();
   if (!e.repeat) press[e.code]?.();
   held.add(e.code);
@@ -179,9 +296,9 @@ const rows: Record<string, { row: HTMLElement; state: HTMLElement; meter: HTMLMe
   $('boat').append(row);
   return [name, { row, state, meter }];
 }));
-const BROKEN: Record<PartName, string> = { main: 'Torn', jib: 'Torn', rig: 'Down', rudder: 'Jammed', hull: 'Stove in' };
+const BROKEN: Record<PartName, string> = { main: 'Torn', jib: 'Torn', rig: 'Down', rudder: 'Jammed', hull: 'Stove in', pump: 'Dead' };
 // Loads come in short peaks, so hold each one long enough to read.
-const strain: Record<PartName, number> = { main: 0, jib: 0, rig: 0, rudder: 0, hull: 0 };
+const strain: Record<PartName, number> = { main: 0, jib: 0, rig: 0, rudder: 0, hull: 0, pump: 0 };
 function condition(dt: number) {
   const show = (name: PartName | 'flood', value: number, s: string, bad: boolean) => {
     const r = rows[name];
@@ -195,51 +312,93 @@ function condition(dt: number) {
     const over = strain[name] > 1 && p.health > 0;
     show(name, p.health, p.health === 0 ? BROKEN[name] : over ? 'Straining' : `${Math.ceil(p.health * 100)}%`, over || p.health === 0);
   }
-  show('flood', boat.flood / (HULL_VOL * 0.85), `${Math.round(boat.flood * 1000)} L`, boat.flood > 1);
+  show('flood', boat.flood / (design.volume * 0.85), `${Math.round(boat.flood * 1000)} L`, boat.flood > 1);
 }
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const compass = (rad: number) => COMPASS[((Math.round(rad / (Math.PI / 4)) % 8) + 8) % 8];
-const miles = (m: number) => `${(m / 1852).toFixed(1)} mi`;
-function offer() {
-  $('brief-title').textContent = `${job.from.name} to ${job.to.name}`;
-  $('brief-terms').textContent = `${job.goods}, ${job.kg} kg. Pays ${job.pay} crowns, less for damaged goods and nothing after ${job.limit / 60} minutes. About ${miles(Math.hypot(job.to.x - job.from.x, job.to.z - job.from.z))} as the gull flies.`;
-  $('forecast').querySelector('tbody')!.replaceChildren(...job.weather.forecast.map((f) => {
-    const tr = document.createElement('tr'), when = document.createElement('th');
+const miles = (mi: number) => `${mi.toFixed(1)} mi`;
+function showPort() {
+  const { weather, contracts } = board(career);
+  $('port').textContent = PORTS[career.port].name;
+  $('boat-name').textContent = career.boat.name;
+  $('purse').textContent = `Day ${career.day}, ${career.money < 0 ? `${crowns(-career.money)} in debt` : crowns(career.money)}`;
+  $('wait').textContent = career.money > 0 ? `Wait a day (${Math.min(DUES, career.money)} crowns)` : 'Wait a day';
+  $('offers').replaceChildren(...contracts.map((c) => {
+    const take = el('button', 'Take it');
+    take.setAttribute('aria-label', `Take ${c.goods} to ${c.to.name}`);
+    take.addEventListener('click', () => { begin(c, weather); brief.close(); });
+    const care = c.passengers ? `Keep the boat under ${steady(c)}° of heel.` : c.fragile > 1 ? 'Fragile.' : '';
+    return el('li', '', el('div', '',
+      el('strong', `${c.goods} to ${c.to.name}`),
+      el('span', `${crowns(c.pay)}, ${miles(legMiles(c.from, c.to))}, within ${c.limit / 60} min. ${care}`)), take);
+  }));
+  $('forecast').querySelector('tbody')!.replaceChildren(...weather.forecast.map((f) => {
+    const when = el('th', f.t ? `${f.t / 60} minutes` : 'Now');
     when.scope = 'row';
-    when.textContent = f.t ? `In ${f.t / 60} minutes` : 'Now';
-    tr.append(when);
-    for (const s of [`${Math.round(f.kn - f.sure)} to ${Math.round(f.kn + f.sure)} kn`, compass(f.from)]) tr.insertCell().textContent = s;
-    return tr;
+    return el('tr', '', when, el('td', `${Math.round(f.kn - f.sure)} to ${Math.round(f.kn + f.sure)} kn`), el('td', compass(f.from)));
+  }));
+  $('yard').replaceChildren(...PARTS.map((name) => {
+    const health = career.parts[name], meter = el('meter');
+    Object.assign(meter, { low: 0.3, high: 0.7, optimum: 1, value: health });
+    meter.setAttribute('aria-label', `${PART_LABEL[name]} ${Math.round(health * 100)}%`);
+    const full = quote(career, name), now = quote(career, name, Math.max(0, career.money));
+    let action: HTMLElement;
+    if (health === 1) action = el('span', 'As new');
+    else if (now.health === health) action = el('span', `Costs ${full.bill}`);
+    else {
+      action = el('button', now.health === 1 ? `Repair, ${now.bill}` : `To ${Math.floor(now.health * 100)}%, ${now.bill}`);
+      action.setAttribute('aria-label', `Repair ${PART_LABEL[name]} to ${Math.floor(now.health * 100)}% for ${now.bill} crowns`);
+      action.addEventListener('click', () => {
+        repair(career, name);
+        enterPort();
+        $('port').focus();
+      });
+    }
+    return el('li', '', el('span', PART_LABEL[name]), meter, action);
   }));
 }
 function contract() {
-  $('job').hidden = !working;
-  $('conditions').hidden = working;
-  if (!working) return;
-  text('job-to', `${job.goods} to ${job.to.name}`);
-  text('job-time', clock(Math.max(0, job.limit - job.time)));
-  text('job-dist', job.distance(boat) > 900 ? miles(job.distance(boat)) : `${job.distance(boat).toFixed(0)} m`);
-  const brg = Math.atan2(job.to.x - boat.pos.x, boat.pos.z - job.to.z) / DEG;
+  $('job').hidden = !job;
+  $('conditions').hidden = !!job;
+  if (!job) return;
+  const { c } = job, left = job.distance(boat);
+  text('job-to', `${c.goods} to ${c.to.name}`);
+  text('job-time', clock(Math.max(0, c.limit - job.time)));
+  text('job-dist', left > 900 ? miles(left / 1852) : `${left.toFixed(0)} m`);
+  const brg = Math.atan2(c.to.x - boat.pos.x, boat.pos.z - c.to.z) / DEG;
   text('job-brg', `${String(Math.round(brg + 360) % 360).padStart(3, '0')}°`);
+  text('job-load', c.passengers ? 'Goodwill' : 'Cargo');
   text('job-cargo', `${Math.round(job.cargo * 100)}%`);
   text('job-wind', `${env.windKn.toFixed(0)} kn ${compass(env.windFrom)}`);
   text('job-sea', `${env.hs.toFixed(1)} m`);
+  text('job-pay', String(Math.round(c.pay * job.cargo)));
 }
 /** How it ended, and why. */
 function showEnd() {
-  const { hull, hatch } = boat.leaked, share = Math.round((100 * hull) / (hull + hatch));
   const rocks = boat.log.some((l) => l.text.startsWith('Struck'));
-  const why = share > 50
-    ? rocks ? `${share}% of the water came through the hull after it struck the bottom. Pale water on the chart and around you is shallow.` : `${share}% of the water came through the damaged hull${share < 95 ? ' and the rest down the hatch as it settled' : ''}. Slower, gentler sailing in steep seas saves the hull, and pumping early buys time.`
-    : `${100 - share}% of the water came down the hatch while the boat lay on its side. Less sail, and keeping steep waves off the beam, keeps it upright.`;
-  const ends = {
-    sailing: ['Your boat has sunk', why],
-    sunk: ['Lost with all cargo', `${why} The contract pays nothing.`],
-    delivered: [`Delivered to ${job.to.name}`, `${job.earned} crowns for cargo in ${Math.round(job.cargo * 100)}% condition, with ${clock(job.limit - job.time)} to spare.`],
-    late: ['Too late', `The buyer in ${job.to.name} gave up waiting. You were ${miles(job.distance(boat))} away. The contract pays nothing.`],
-    ruined: ['Cargo ruined', 'Too much of it was smashed or soaked to be worth delivering. Lying over past 35° throws it about, and water in the hold spoils it.'],
-  };
-  const [title, body] = ends[job.status];
+  const why = boat.filledBy === 'hull'
+    ? rocks
+      ? 'She struck the bottom and filled through the broken hull. Pale water on the chart and around you is shallow.'
+      : 'She filled through a damaged hull. Slower, gentler sailing in steep seas saves the hull, and pumping early buys time.'
+    : env.windKn < 22
+      ? `She went over in only ${env.windKn.toFixed(0)} kn of wind and filled through the hatch. Less sail might have saved her, but so would a better design.`
+      : 'She was laid on her side and filled through the hatch. Less sail, and keeping steep waves off the beam, keeps her upright.';
+  let title = 'The boat has sunk', body = why;
+  if (job) {
+    const { c } = job, state = Math.round(job.cargo * 100);
+    const change = settle(career, job, boat);
+    const upkeep = 'The boat is tied up there for you to see to.';
+    [title, body] = {
+      sailing: ['', ''],
+      sunk: [c.passengers ? 'Lost at sea' : 'Lost with all cargo', `${why} ${c.passengers ? 'Everyone got off in the raft. ' : ''}The insurer finds you another boat, no better than the last, and leaves you ${EXCESS} crowns to pay.`],
+      delivered: [`${c.goods}, delivered`, `${crowns(change)} for ${c.passengers ? `passengers at ${state}% goodwill` : `cargo in ${state}% condition`}, with ${clock(c.limit - job.time)} to spare.`],
+      late: ['Too late', `Nobody was still waiting in ${c.to.name}, so there is no pay. ${upkeep}`],
+      ruined: c.passengers
+        ? ['They want to get off', `Your passengers had enough and will not pay. They mind leaning past ${steady(c)}°, so reef early and ease the sheets. You put in at ${c.to.name}. ${upkeep}`]
+        : ['Cargo ruined', `Too much was smashed or soaked to sell. Leaning past ${steady(c)}° throws it about, and water in the hold spoils it. You put in at ${c.to.name}. ${upkeep}`],
+    }[job.status];
+    if (!save(career)) body += ' This browser will not store your progress.';
+  }
   $('lost-title').textContent = title;
   $('cause').textContent = body;
   $('log').replaceChildren(...boat.log.slice(-9).map(({ t, text }) => {
@@ -253,7 +412,7 @@ function showEnd() {
 
 // --- Instruments ---
 function hint(): string {
-  if (boat.sunk || brief.open || lost.open || menu.open) return '';
+  if (boat.sunk || brief.open || lost.open || menu.open || plan.open) return '';
   const heel = Math.abs(boat.heel) / DEG, off = Math.abs(boat.aw.angle) / DEG;
   if (heel > 70) return 'Knocked down. Hang on.';
   if (boat.aground > 0 && boat.vel.length() < 0.5) return 'Aground. Try turning the sails to the wind to pull off, or press Esc to give up.';
@@ -263,12 +422,12 @@ function hint(): string {
     if (strain[name] > 1 && boat.parts[name].health > 0) return `${PART_LABEL[name]} is overloaded. Reef, or ease the sheets.`;
   if (strain.rudder > 1 && boat.parts.rudder.health > 0) return 'Rudder is straining. Steer gently or slow down.';
   if (boat.parts.rudder.health === 0) return 'Rudder jammed. Steer with the sails: ease the main to bear away, ease the jib to turn upwind.';
-  const near = working && job.distance(boat) < 450;
-  if (near && job.distance(boat) < BERTH && boat.vel.length() > 2.5 * KN) return 'Too fast to berth. Get below 2.5 knots.';
-  if (near && dropped()) return boat.speed < 0.6 && job.distance(boat) > BERTH ? 'Stopped short. Press 2 to set the jib and creep in.' : '';
-  if (near) return 'Coming in. Drop sail with Space and coast to the orange buoys.';
+  const left = job ? job.distance(boat) : Infinity, near = left < 450;
+  if (left < BERTH && boat.vel.length() > 2.5 * KN) return 'Too fast to berth. Get below 2.5 knots.';
+  if (near && dropped()) return boat.speed < 0.6 && left > BERTH ? 'Stopped short. Press 2 to set the jib and creep in.' : '';
+  if (near) return 'Coming in. Drop sail with Space and coast to the orange buoys. If the wind is against you, keep sail up until you are nearly there.';
   if (dropped()) return env.windKn > 30 ? '' : 'No sail up. Press Space to set sail.';
-  if (env.windKn < 3) return 'Hardly any wind. Raise it with the slider.';
+  if (env.windKn < 3) return 'Hardly any wind.' + (job ? '' : ' Raise it with the slider.');
   if (heel > 33) return 'Overpowered. Reef with 1 and 2, or ease the sheets.';
   if (off < 24 && boat.speed < 1.2) return 'In irons. Hold A or D until the wind is off to one side.';
   if (off < 24) return 'Too close to the wind. Bear away.';
@@ -306,7 +465,13 @@ const w = newWater();
 const look = new THREE.Vector3(), eye = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
 let camYaw = boat.heading;
 function placeCamera(dt: number) {
-  camYaw += wrap(boat.heading - camYaw) * Math.min(1, dt * 1.5);
+  if (plan.open) {
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) camYaw += dt * 0.15;
+    camera.setViewOffset(innerWidth, innerHeight, Math.min(190, innerWidth * 0.15), 0, innerWidth, innerHeight); // clear of the drawing board
+  } else {
+    camYaw += wrap(boat.heading - camYaw) * Math.min(1, dt * 1.5);
+    camera.clearViewOffset();
+  }
   if (view === 1 && !boat.sunk) {
     boat.arm(-4.4, 2.9, 0, eye).add(boat.pos);
     camera.up.copy(up).lerp(boat.u, 0.6).normalize(); // follow some of the roll: all of it is sickening
@@ -338,15 +503,16 @@ function keepUp(ms: number) {
 let last = performance.now(), owed = 0, time = 0;
 renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
-  keepUp(now - last);
+  if (!plan.open) keepUp(now - last); // sea trials slow the frames, which says nothing about the graphics
   last = now;
   time += dt;
-  const paused = brief.open || menu.open || (lost.open && !boat.sunk);
+  for (const until = performance.now() + 10; trial && performance.now() < until;) if (trial.next().done) trial = null;
+  const paused = plan.open || brief.open || menu.open || (lost.open && !boat.sunk);
   for (owed = paused ? 0 : owed + dt; owed >= DT; owed -= DT) {
     control(DT);
     env.update(DT, boat.pos.x, boat.pos.z);
     boat.step(DT, env);
-    if (working) job.update(DT, boat, env);
+    job?.update(DT, boat, env);
   }
   ocean.update(env, boat.pos.x, boat.pos.z, time);
   sun.intensity = 2.6 - 1.9 * ocean.storm.value;
@@ -359,12 +525,13 @@ renderer.setAnimationLoop((now) => {
   condition(dt);
   instruments();
   contract();
-  chart.draw(boat, env.windFrom, working ? job.to : null);
-  if ((boat.sunk || job.status !== 'sailing') && !lost.open && !brief.open) showEnd();
+  chart.draw(boat, env.windFrom, job?.c.to);
+  if ((boat.sunk || (job && job.status !== 'sailing')) && !lost.open && !brief.open) showEnd();
   renderer.render(scene, camera);
 });
 
-reset();
+if (saved) enterPort();
+else draw();
 
 // For poking at the simulation from the browser console during development.
-if (import.meta.env.DEV) Object.assign(window, { game: { env, get boat() { return boat; }, get job() { return job; } } });
+if (import.meta.env.DEV) Object.assign(window, { game: { env, get boat() { return boat; }, get job() { return job; }, get career() { return career; } } });

@@ -1,9 +1,9 @@
 // The boat you see. The hull is lofted from the same lines the physics floats on.
 import * as THREE from 'three';
-import { Boat, CABIN, CG, LOA, bottom, halfWidth, sheer } from './sim.ts';
+import { type Boat, CABIN, type Design, LOA, bottom, sheer } from './sim.ts';
 
-const MAST_X = 1, MAST_TOP = 13.2, BOOM_Y = 1.95;
-const mat = (color: number, extra: THREE.MeshStandardMaterialParameters = {}) =>
+const MAST_X = 1, BOOM_Y = 1.95;
+const mat = (color: THREE.ColorRepresentation, extra: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: 0.6, side: THREE.DoubleSide, ...extra });
 
 function box(w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z = 0) {
@@ -21,7 +21,7 @@ function rod(a: THREE.Vector3, b: THREE.Vector3, radius: number, m: THREE.Materi
 
 type Point = [number, number, number];
 /** Skin between consecutive sections of equal point count. */
-function loft(sides: Point[][][], color: number) {
+function loft(sides: Point[][][], color: THREE.ColorRepresentation) {
   return sides.map((sections) => {
     const n = sections[0].length, idx: number[] = [];
     for (let i = 0; i < sections.length - 1; i++)
@@ -40,7 +40,10 @@ function loft(sides: Point[][][], color: number) {
 const U = 8, V = 14;
 class SailMesh {
   private geo = new THREE.PlaneGeometry(1, 1, U, V);
-  mesh = new THREE.Mesh(this.geo, mat(0xf3ead6, { roughness: 0.9, emissive: 0x3a352b }));
+  mesh: THREE.Mesh;
+  constructor(canvas: string) {
+    this.mesh = new THREE.Mesh(this.geo, mat(canvas, { roughness: 0.9, emissive: canvas, emissiveIntensity: 0.05 }));
+  }
 
   /** tack to head is the leading edge; the foot trails aft at `angle`. */
   shape(tack: THREE.Vector3, head: THREE.Vector3, foot: number, roach: number, angle: number, belly: number, flutter: number, t: number) {
@@ -63,20 +66,25 @@ class SailMesh {
 
 export class BoatModel {
   group = new THREE.Group();
-  private main = new SailMesh();
-  private jib = new SailMesh();
+  private main: SailMesh;
+  private jib: SailMesh;
+  private size: number; // of the rig
   private rig = new THREE.Group();
   private boom = new THREE.Group();
   private rudder = new THREE.Group();
   private vane = new THREE.Group();
 
-  constructor() {
+  constructor({ spec, cg, rig, halfWidth }: Design) {
+    this.size = rig;
+    this.main = new SailMesh(spec.canvas);
+    this.jib = new SailMesh(spec.canvas);
+    const MAST_TOP = BOOM_Y + 11.25 * rig, STAY = 1.5 + 10.9 * rig;
     const g = new THREE.Group();
-    g.position.copy(CG).negate(); // group origin is the CG, like the physics
+    g.position.copy(cg).negate(); // group origin is the CG, like the physics
     this.group.add(g);
 
     const xs = Array.from({ length: 41 }, (_, i) => -LOA / 2 + (LOA * i) / 40);
-    const band = (lo: number, hi: number, color: number) => loft([-1, 1].map((side) => xs.map((x) => {
+    const band = (lo: number, hi: number, color: THREE.ColorRepresentation) => loft([-1, 1].map((side) => xs.map((x) => {
       const pts: Point[] = [];
       for (let j = 0; j <= 12; j++) {
         const from = Math.max(lo, bottom(x)), y = from + (Math.max(from, Math.min(hi, sheer(x))) - from) * (j / 12) ** 1.6;
@@ -84,7 +92,7 @@ export class BoatModel {
       }
       return pts;
     })), color);
-    const topsides = 0x1f3f4c;
+    const topsides = spec.paint;
     g.add(...band(-9, 0.04, 0x8c3526), ...band(0.04, 0.16, 0xe9e2d0), ...band(0.16, 9, topsides));
     const deck = loft([xs.map((x): Point[] => [[x, sheer(x), -halfWidth(x, sheer(x))], [x, sheer(x) + 0.05, 0], [x, sheer(x), halfWidth(x, sheer(x))]])], 0xb08d5e);
     const stern = new THREE.Shape();
@@ -101,7 +109,7 @@ export class BoatModel {
       box(len * 0.7, 0.16, CABIN.half * 2 + 0.02, dark, mid, 1.32),
       box(2.4, 0.03, 1.5, dark, -3.1, 1.12), // cockpit well
       box(2.4, 0.22, 0.12, white, -3.1, 1.2, 0.8), box(2.4, 0.22, 0.12, white, -3.1, 1.2, -0.8),
-      box(1.1, 1.5, 0.16, mat(0x8c3526), 0, -1.15));
+      box(1.1, spec.draft - 0.4, 0.1 + 0.03 * (spec.ballast / 1000), mat(0x8c3526), 0, -(spec.draft + 0.4) / 2));
 
     const v = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z);
     const r = this.rig; // everything that goes over the side with the mast
@@ -110,18 +118,26 @@ export class BoatModel {
     aloft.position.y = -1.1;
     r.add(aloft);
     aloft.add(rod(v(MAST_X, 1), v(MAST_X, MAST_TOP), 0.075, alloy),
-      rod(v(4.85, sheer(4.85)), v(MAST_X, 12.4), 0.012, wire), rod(v(-4.9, 1.05), v(MAST_X, MAST_TOP), 0.012, wire));
+      rod(v(4.85, sheer(4.85)), v(MAST_X, STAY), 0.012, wire), rod(v(-4.9, 1.05), v(MAST_X, MAST_TOP), 0.012, wire));
     for (const s of [1, -1])
-      aloft.add(rod(v(0.7, 1.05, s * 1.5), v(MAST_X, 12.4), 0.012, wire), rod(v(MAST_X, 7, 0), v(MAST_X, 7, s * 0.7), 0.025, alloy));
+      aloft.add(rod(v(0.7, 1.05, s * 0.93 * halfWidth(0.7, 1.05)), v(MAST_X, STAY), 0.012, wire), rod(v(MAST_X, 7 * rig, 0), v(MAST_X, 7 * rig, s * 0.7), 0.025, alloy));
 
     this.boom.position.set(MAST_X, BOOM_Y, 0);
-    this.boom.add(rod(v(0, -0.08), v(-4.5, -0.08), 0.06, alloy));
+    this.boom.add(rod(v(0, -0.08), v(-4.5 * rig, -0.08), 0.06, alloy));
     this.rudder.position.set(-4.3, 0, 0);
     this.rudder.add(box(0.5, 1.3, 0.07, mat(0x8c3526), -0.15, -0.75), rod(v(0, 1.35), v(1.3, 1.45), 0.03, mat(0x7a5230)), rod(v(0, -0.2), v(0, 1.4), 0.035, alloy));
     this.vane.position.set(MAST_X, MAST_TOP + 0.15, 0);
     this.vane.add(rod(v(0.35, 0), v(-0.45, 0), 0.025, mat(0xc8503c)), box(0.22, 0.2, 0.02, mat(0xc8503c), -0.4, 0));
     aloft.add(this.boom, this.vane, this.main.mesh, this.jib.mesh);
     g.add(r, this.rudder);
+  }
+
+  dispose() {
+    this.group.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      o.geometry.dispose();
+      (o.material as THREE.Material).dispose();
+    });
   }
 
   update(b: Boat, t: number) {
@@ -136,7 +152,7 @@ export class BoatModel {
     this.vane.rotation.y = Math.PI - b.aw.angle + Math.PI;
     const tack = new THREE.Vector3(), head = new THREE.Vector3();
     for (const [sail, m, part] of [[b.main, this.main, b.parts.main], [b.jib, this.jib, b.parts.jib]] as const) {
-      const cut = Math.sqrt(sail.reefs[sail.reef]);
+      const cut = Math.sqrt(sail.reefs[sail.reef]) * this.size;
       m.mesh.visible = cut > 0 && !fallen;
       const torn = part.health === 0;
       if (!cut) continue;

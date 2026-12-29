@@ -9,7 +9,7 @@
   :root { color: #f2f1ea; font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
   body { margin: 0; overflow: hidden; background: #6f8a96; }
   canvas { display: block; }
-  .panel { position: fixed; background: rgb(12 28 36 / .74); border-radius: 6px; padding: 14px 16px; }
+  .panel { color-scheme: dark; position: fixed; background: rgb(12 28 36 / .74); border-radius: 6px; padding: 14px 16px; }
   #gauges { left: 16px; bottom: 16px; display: flex; gap: 18px; align-items: center; }
   #gauges svg { width: 170px; height: 170px; }
   #speed { font-size: 44px; line-height: 1; font-weight: 600; }
@@ -25,7 +25,7 @@
   #job h2 { font-size: 16px; margin: 0; }
   #job dl { margin-top: 8px; }
   #chart { left: 16px; top: 16px; padding: 6px; }
-  #chart canvas { width: 280px; border-radius: 3px; }
+  #chart canvas { width: 240px; display: block; border-radius: 3px; }
   #conditions label { display: flex; justify-content: space-between; margin-top: 10px; }
   #conditions label:first-of-type { margin-top: 0; }
   input[type=range] { width: 100%; margin: 4px 0 0; accent-color: #e8a33d; }
@@ -38,10 +38,43 @@
   dialog { border: 0; color: inherit; width: min(520px, 84vw); padding: 24px 28px !important; }
   dialog.panel { position: fixed; background: rgb(12 28 36 / .93); }
   dialog p { margin: 8px 0; }
-  #forecast { width: 100%; border-spacing: 0; margin: 14px 0; text-align: left; font-variant-numeric: tabular-nums; }
+  #forecast { width: 100%; border-spacing: 0; margin: 0; text-align: left; font-variant-numeric: tabular-nums; }
   #forecast th { font-weight: 400; color: #a9bcc2; }
   #forecast th, #forecast td { padding: 4px 8px 4px 0; }
-  dialog button + button { background: transparent; color: inherit; box-shadow: inset 0 0 0 1px #a9bcc2; margin-left: 8px; }
+  #brief { width: min(860px, 92vw); max-height: 88vh; overflow: auto; }
+  #brief header { display: flex; justify-content: space-between; align-items: baseline; }
+  #purse { font-size: 18px; font-variant-numeric: tabular-nums; }
+  #desk { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 32px; }
+  @media (max-width: 700px) { #desk { grid-template-columns: 1fr; } }
+  #brief h2 { font-size: 16px; margin: 14px 0 6px; }
+  #brief ul { list-style: none; margin: 0; padding: 0; }
+  #offers li { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; align-items: center; padding: 10px 0; border-top: 1px solid rgb(169 188 194 / .3); }
+  #offers strong { display: block; }
+  #offers span, .quiet { color: #a9bcc2; }
+  #yard li { display: grid; grid-template-columns: 116px 1fr 118px; gap: 10px; align-items: center; min-height: 32px; }
+  #yard meter { width: 100%; height: 10px; }
+  #yard button { padding: 3px 8px; }
+  #yard span:last-child { color: #a9bcc2; text-align: center; }
+  #brief footer { margin-top: 14px; }
+  #brief footer button { margin: 0 8px 0 0; }
+  #plan { width: 350px; max-height: calc(100vh - 32px); box-sizing: border-box; overflow: auto; margin: 16px 16px 16px auto; padding: 18px 22px !important; }
+  #plan::backdrop { background: none; }
+  #plan label { display: flex; justify-content: space-between; margin-top: 8px; }
+  #plan p { margin: 2px 0 0; }
+  #plan p:last-child { position: sticky; bottom: -18px; margin: 10px -22px -18px; padding: 10px 22px 16px; background: rgb(12 28 36); }
+  #trial .bad { color: #ff9c80; font-weight: 600; }
+  #plan h2 { font-size: 16px; margin: 12px 0 0; }
+  #plan dl { margin-top: 4px; }
+  #plans { display: flex; gap: 6px; }
+  #plans button { padding: 5px 10px; margin: 0 !important; }
+  #plans [aria-pressed=true] { background: #e8a33d; color: #14242b; }
+  input[type=text] { width: 100%; box-sizing: border-box; font: inherit; color: inherit; background: rgb(255 255 255 / .08); border: 1px solid #a9bcc2; border-radius: 4px; padding: 5px 8px; }
+  #colours { display: flex; gap: 10px; align-items: center; margin-top: 4px; }
+  #colours input { width: 44px; height: 26px; padding: 0; border: 0; background: none; }
+  body.designing > .panel:not(dialog) { display: none !important; }
+  #news:empty { display: none; }
+  button.plain,
+  dialog p > button + button { background: transparent; color: inherit; box-shadow: inset 0 0 0 1px #a9bcc2; margin-left: 8px; }
   button:focus-visible, summary:focus-visible { outline: 2px solid #f2f1ea; outline-offset: 2px; }
   dialog::backdrop { background: rgb(4 14 20 / .45); }
   dialog h1 { font-size: 26px; margin: 0 0 8px; }
@@ -49,7 +82,7 @@
   dialog li { display: flex; gap: 14px; padding: 3px 0; }
   dialog time { color: #a9bcc2; min-width: 42px; font-variant-numeric: tabular-nums; }
   button { font: inherit; font-weight: 600; padding: 8px 16px; border: 0; border-radius: 4px; background: #e8a33d; color: #14242b; cursor: pointer; }
-  #keys { left: 324px; top: 16px; padding: 8px 14px; }
+  #keys { left: 284px; top: 16px; padding: 8px 14px; }
   summary { cursor: pointer; }
   #keys table { border-spacing: 0; margin-top: 8px; }
   #keys td { padding: 2px 14px 2px 0; }
@@ -57,7 +90,7 @@
 </style>
 </head>
 <body>
-<div class="panel" id="chart"><canvas width="560" height="396" role="img" aria-label="Chart of the two ports with the reef between them, and your position"></canvas></div>
+<div class="panel" id="chart"><canvas width="560" height="700" role="img" aria-label="Chart of the five ports and the reefs between them, and your position"></canvas></div>
 <details class="panel" id="keys">
   <summary>Controls</summary>
   <table>
@@ -70,7 +103,7 @@
     <tr><td>Space</td><td>Drop all sail</td></tr>
     <tr><td>P (hold)</td><td>Pump water out</td></tr>
     <tr><td>C, drag, wheel</td><td>Camera</td></tr>
-    <tr><td>Esc</td><td>Pause, restart or quit</td></tr>
+    <tr><td>Esc</td><td>Pause, restart or give up</td></tr>
   </table>
 </details>
 
@@ -80,9 +113,10 @@
     <dt>Time left</dt><dd id="job-time"></dd>
     <dt>Distance</dt><dd id="job-dist"></dd>
     <dt>Bearing</dt><dd id="job-brg"></dd>
-    <dt>Cargo</dt><dd id="job-cargo"></dd>
+    <dt id="job-load"></dt><dd id="job-cargo"></dd>
     <dt>Wind</dt><dd id="job-wind"></dd>
     <dt>Waves</dt><dd id="job-sea"></dd>
+    <dt>Pays</dt><dd id="job-pay"></dd>
   </dl>
 </section>
 
@@ -122,13 +156,53 @@
   </div>
 </section>
 <section class="panel" id="boat" aria-label="Condition of the boat"></section>
-<dialog class="panel" id="brief">
-  <h1 id="brief-title"></h1>
-  <p id="brief-terms"></p>
-  <table id="forecast"><thead><tr><th scope="col">Forecast</th><th scope="col">Wind</th><th scope="col">From</th></tr></thead><tbody></tbody></table>
-  <p>The Combs, a reef with two rocks hidden just under the surface, lie across the direct line. Yellow buoys mark its edges. Give them room.</p>
-  <p>To arrive, come between the orange buoys off the quay below 2.5 knots. The boat carries its way, so drop sail early.</p>
-  <p><button id="take" autofocus>Take the job</button><button id="free">Just sail</button></p>
+<dialog class="panel" id="brief" aria-labelledby="port">
+  <header><h1 id="port" tabindex="-1"></h1><p id="purse"></p></header>
+  <p id="news"></p>
+  <div id="desk">
+    <section>
+      <h2>Work</h2>
+      <ul id="offers"></ul>
+      <p class="quiet">Arrive between the orange buoys off the quay, below 2.5 knots. Pale water and red crosses on the chart mean rocks. Yellow buoys mark their edges.</p>
+    </section>
+    <section>
+      <h2>Weather</h2>
+      <table id="forecast"><thead><tr><th scope="col">From now</th><th scope="col">Wind</th><th scope="col">From</th></tr></thead><tbody></tbody></table>
+      <h2 id="boat-name"></h2>
+      <ul id="yard"></ul>
+    </section>
+  </div>
+  <footer><button id="wait" class="plain"></button><button id="free" class="plain">Just sail</button><button id="anew" class="plain">New career</button></footer>
+</dialog>
+<dialog class="panel" id="plan" aria-labelledby="plan-title">
+  <h1 id="plan-title">Design your boat</h1>
+  <div id="plans" role="group" aria-label="Start from"></div>
+  <p class="quiet" id="about"></p>
+  <label for="p-name">Name</label>
+  <input id="p-name" type="text" maxlength="24" autocomplete="off">
+  <label for="p-beam">Beam <output id="p-beam-o"></output></label>
+  <input type="range" id="p-beam" step="0.1">
+  <p class="quiet">Wider leans less but pushes more water.</p>
+  <label for="p-draft">Keel depth <output id="p-draft-o"></output></label>
+  <input type="range" id="p-draft" step="0.1">
+  <p class="quiet">Deeper grips upwind but finds rocks sooner.</p>
+  <label for="p-ballast">Ballast <output id="p-ballast-o"></output></label>
+  <input type="range" id="p-ballast" step="100">
+  <p class="quiet">Heavier leans less but gets going slowly.</p>
+  <label for="p-sail">Sail <output id="p-sail-o"></output></label>
+  <input type="range" id="p-sail" step="1">
+  <p class="quiet">More speed in light wind, more strain in strong.</p>
+  <div id="colours"><label for="p-paint">Hull</label><input type="color" id="p-paint"><label for="p-canvas">Sails</label><input type="color" id="p-canvas"></div>
+  <h2>Sea trial</h2>
+  <dl id="trial" aria-live="polite">
+    <dt>Upwind, 12 kn wind</dt><dd id="t-up"></dd>
+    <dt>Across the wind, 12 kn</dt><dd id="t-across"></dd>
+    <dt>Lean under full sail, 20 kn</dt><dd id="t-lean"></dd>
+    <dt>Tipped past her side</dt><dd id="t-right"></dd>
+    <dt>Price</dt><dd id="t-price"></dd>
+    <dt id="t-left"></dt><dd id="t-purse"></dd>
+  </dl>
+  <p><button id="commission">Launch her</button><button id="keep">Keep my current career</button></p>
 </dialog>
 <dialog class="panel" id="menu" aria-labelledby="menu-title">
   <h1 id="menu-title">Paused</h1>
