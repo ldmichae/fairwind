@@ -1,4 +1,5 @@
-import { type Contract, Job, type Weather, depart } from './job.ts';
+import type { Weather } from './almanac.ts';
+import { type Contract, Job, depart } from './job.ts';
 import { Boat, DEG, DT, Env, helm, wrap } from './sim.ts';
 import { BERTH, type Port, WORLD, seabed } from './world.ts';
 
@@ -28,18 +29,21 @@ export function route(a: Port, b: Port) {
   const X = (n: number) => WORLD.x0 + (n % nx) * STEP, Z = (n: number) => WORLD.z0 + Math.floor(n / nx) * STEP;
   const out = (p: Port, d: number) => ({ x: p.x + p.ux * d, z: p.z + p.uz * d });
   const id = (p: { x: number; z: number }) => Math.round((p.z - WORLD.z0) / STEP) * nx + Math.round((p.x - WORLD.x0) / STEP);
-  const start = id(out(a, 700)), goal = id(out(b, 700));
+  const start = id(out(a, 350)), goal = id(out(b, 350));
   const came = new Map([[start, -1]]), queue = [start];
   for (const n of queue) {
     if (n === goal) break;
     for (const m of [n - 1, n + 1, n - nx, n + nx, n - nx - 1, n - nx + 1, n + nx - 1, n + nx + 1])
       if (!came.has(m) && m > 0 && m < nx * nz && clear(X(m), Z(m))) { came.set(m, n); queue.push(m); }
   }
-  const path = [];
+  const path: Spot[] = [];
   for (let n = goal; n !== -1; n = came.get(n)!) path.unshift({ x: X(n), z: Z(n) });
   // Pull the string tight
   const tight = [path[0]];
-  while (tight.at(-1) !== path.at(-1)) tight.push(path.findLast((q) => sees(tight.at(-1)!, q))!);
+  for (let i = 0; i < path.length - 1;) {
+    i = Math.max(i + 1, path.findLastIndex((q) => sees(path[i], q))); // round a tight corner, one step at a time
+    tight.push(path[i]);
+  }
   return [...tight, out(b, 200), out(b, 0)];
 }
 
@@ -82,6 +86,23 @@ export function skipper(job: Job, boat: Boat, env: Env) {
     boat.step(DT, env);
     job.update(DT, boat, env);
   }
+}
+
+/** One day's wind on its own, with no night, fog or tide. */
+export function front(rand: () => number): Weather {
+  const start = 11 + rand() * 4, from = rand() * 2 * Math.PI, veer = (20 + rand() * 50) * DEG, peak = 15 + rand() * 18;
+  const forecast = [0, 0.35, 1, 0.75].map((s, i) => ({ t: i * 900, kn: start + (peak - start) * s, from: from + (veer * i) / 3, sure: 1 + 1.5 * i }));
+  const truth = forecast.map((f, i) => ({ t: f.t, kn: f.kn + (rand() * 2 - 1) * f.sure, from: f.from + (rand() * 2 - 1) * 9 * i * DEG }));
+  return {
+    forecast,
+    apply(env, t) {
+      const i = Math.min(2, Math.floor(t / 900)), a = truth[i], b = truth[i + 1], s = Math.min(1, (t - a.t) / 900);
+      env.windKn = a.kn + (b.kn - a.kn) * s;
+      env.windFrom = a.from + wrap(b.from - a.from) * s;
+      env.gust = 0.15 + env.windKn * 0.004;
+      env.fetchKm = 30;
+    },
+  };
 }
 
 /** A boat at the quay with the contract aboard. `windFrom`, a compass heading, replaces the forecast's direction at the start. */

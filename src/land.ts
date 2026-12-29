@@ -7,7 +7,8 @@ import { HEIGHT, MARKS, PORTS, WORLD, seabed } from './world.ts';
 // Match the haze on the sea: plain exponential, not three's squared one.
 THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace('- fogDensity * fogDensity * vFogDepth * vFogDepth', '- fogDensity * vFogDepth');
 export const fog = new THREE.FogExp2(0, HAZE.fair);
-const FAIR = new THREE.Color().setRGB(0.55, 0.67, 0.72), FOUL = new THREE.Color().setRGB(0.34, 0.4, 0.42);
+const FAIR = new THREE.Color().setRGB(0.55, 0.67, 0.72), FOUL = new THREE.Color().setRGB(0.34, 0.4, 0.42), MURK = new THREE.Color().setRGB(0.6, 0.65, 0.67);
+const DAY = new THREE.Color(1, 1, 1), NIGHT = new THREE.Color().setRGB(0.045, 0.06, 0.1); // the same as in the sky shader
 
 function terrain() {
   const { x0, z0, cell, nx, nz } = WORLD;
@@ -40,7 +41,7 @@ function terrain() {
 
 const mat = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.85 });
 
-function harbours(group: THREE.Group) {
+function harbours(group: THREE.Group, towers: THREE.Vector3[]) {
   const stone = mat(0x8b867c), roof = mat(0x7a3b2c), white = mat(0xeee8da), red = mat(0xb8402e);
   const walls = [mat(0xd9cdb4), mat(0xc4866a), mat(0x9fb0ad), mat(0xe3d9c2)];
   const box = new THREE.BoxGeometry(1, 1, 1), gable = new THREE.CylinderGeometry(0.01, 0.72, 1, 4, 1).rotateY(Math.PI / 4);
@@ -77,11 +78,14 @@ function harbours(group: THREE.Group) {
     put(tube, white, lx, ly + 11, lz, 3.4, 26, 3.4, 0);
     put(tube, red, lx, ly + 17, lz, 3.1, 5, 3.1, 0);
     put(tube, red, lx, ly + 26, lz, 2.8, 4, 2.8, 0);
+    towers.push(new THREE.Vector3(lx, ly + 30, lz));
   }
 }
 
 export class Land {
   group = new THREE.Group();
+  towers: THREE.Vector3[] = []; // lighthouse lamps, in the order of PORTS
+  light = new THREE.Color(); // tint of everything by the hour
   private buoys: THREE.Mesh[];
   private w = newWater();
   private up = new THREE.Vector3(0, 1, 0);
@@ -89,7 +93,7 @@ export class Land {
 
   constructor() {
     this.group.add(terrain());
-    harbours(this.group);
+    harbours(this.group, this.towers);
     const cone = new THREE.ConeGeometry(0.9, 3.2, 12), can = new THREE.CylinderGeometry(0.8, 0.8, 2.6, 12), pole = new THREE.CylinderGeometry(0.5, 0.9, 6, 10), ball = new THREE.SphereGeometry(0.9, 12, 8);
     const look = { red: [can, mat(0xc4342a)], green: [cone, mat(0x1f8a50)], danger: [pole, mat(0xe0b41f)], berth: [ball, mat(0xe8893d)] } as const;
     this.buoys = MARKS.map((m) => {
@@ -100,13 +104,14 @@ export class Land {
     this.group.add(...this.buoys);
   }
 
-  update(env: Env, storm: number) {
+  update(env: Env, storm: number, haze: number) {
     for (const b of this.buoys) {
       const w = env.water(b.position.x, b.position.z, this.w);
       b.position.y = w.y + 0.6;
       b.quaternion.setFromUnitVectors(this.up, this.n.set(-w.gx, 1, -w.gz).normalize());
     }
-    fog.color.lerpColors(FAIR, FOUL, storm);
-    fog.density = HAZE.fair + (HAZE.foul - HAZE.fair) * storm;
+    this.light.lerpColors(DAY, NIGHT, env.dark);
+    fog.color.lerpColors(FAIR, FOUL, storm).lerp(MURK, env.murk).multiply(this.light);
+    fog.density = haze;
   }
 }

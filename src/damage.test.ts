@@ -63,6 +63,26 @@ test('a boat that cannot right herself fills and sinks within a few minutes', ()
   assert.ok(b.sunk, `${b.flood.toFixed(0)} m3 aboard at ${(b.heel / DEG).toFixed(0)} degrees`);
 });
 
+test('a crash gybe rolls the boat, and hauling the sheet in first takes most of the kick out', () => {
+  const kick = (sheet: number) => {
+    const b = new Boat(165 * DEG), e = new Env({ windKn: 20, gust: 0, fetchKm: 0.05 });
+    b.autoTrim = false;
+    b.main.sheet = b.jib.sheet = 80 * DEG;
+    run(b, e, 22, 165 * DEG);
+    b.main.sheet = sheet * DEG;
+    run(b, e, 4, 165 * DEG);
+    let was = b.om.x, side = b.main.angle, jolt = 0;
+    run(b, e, 15, 205 * DEG, () => {
+      if (side * b.main.angle < 0 && !jolt) jolt = ((b.om.x - was) / DEG) * Math.sign(b.main.angle);
+      was = b.om.x;
+      side = b.main.angle;
+    });
+    return jolt;
+  };
+  const loose = kick(80), tight = kick(15);
+  assert.ok(loose > 7 && loose < 30 && tight > 0 && tight < loose / 3, `${loose.toFixed(1)} and ${tight.toFixed(1)} degrees a second`);
+});
+
 test('the pump keeps up with a small leak', () => {
   const [b, e] = start(12);
   b.parts.hull.health = 0.8;

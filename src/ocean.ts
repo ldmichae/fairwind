@@ -16,25 +16,30 @@ const SEA_MAP_GLSL = /* glsl */ `
   vec2 seaAt(vec2 p) { return texture2D(seaMap, ((p + centre - vec2(${WORLD.x0}., ${WORLD.z0}.)) / ${WORLD.cell}. + .5) / vec2(${WORLD.nx}., ${WORLD.nz}.)).xy; }`;
 
 const SKY = /* glsl */ `
-  uniform vec3 sun; uniform float storm;
+  uniform vec3 sun; uniform float storm, dark, murk;
   vec3 sky(vec3 d) {
     float h = max(d.y, 0.0);
     vec3 fair = mix(vec3(.62, .73, .76), vec3(.12, .29, .47), pow(h, .5));
     vec3 foul = mix(vec3(.36, .42, .44), vec3(.13, .17, .20), pow(h, .6));
     vec3 c = mix(fair, foul, storm);
     float s = max(dot(d, sun), 0.0);
-    return c + (1.0 - storm * .85) * vec3(1., .86, .62) * (pow(s, 900.) * 6. + pow(s, 12.) * .22);
+    c = mix(c, vec3(.60, .65, .67), murk * exp(-h * 3.)) * mix(vec3(1.), vec3(.045, .06, .10), dark);
+    vec3 disc = mix(vec3(1., .86, .62), vec3(.09, .11, .14), dark); // by night the same light is the moon
+    return c + (1.0 - storm * .85) * (1. - murk * .95) * disc * (pow(s, 900.) * 6. + pow(s, 12.) * .22);
   }`;
 
 export class Ocean {
   group = new THREE.Group();
   storm = { value: 0 };
+  haze = { value: HAZE.fair }; // per metre, everything counted
+  private dark = { value: 0 };
+  private murk = { value: 0 };
   private waves = Array.from({ length: N_WAVES }, () => new THREE.Vector4());
   private gusts = Array.from({ length: N_GUSTS }, () => new THREE.Vector3());
   private u = {
     waves: { value: this.waves }, gusts: { value: this.gusts }, chop: { value: 1 }, gust: { value: 0 },
     origin: { value: new THREE.Vector2() }, time: { value: 0 }, wind: { value: 0 },
-    sun: { value: SUN }, storm: this.storm, seaMap: { value: seaMap }, centre: { value: new THREE.Vector2() },
+    sun: { value: SUN }, storm: this.storm, dark: this.dark, murk: this.murk, haze: this.haze, squall: { value: new THREE.Vector4(0, 0, 1, 0) }, seaMap: { value: seaMap }, centre: { value: new THREE.Vector2() },
   };
   private sea: THREE.Mesh;
 
@@ -64,7 +69,7 @@ export class Ocean {
         }`,
       fragmentShader: /* glsl */ `
         uniform vec4 waves[${N_WAVES}]; uniform vec3 gusts[${N_GUSTS}];
-        uniform float chop, gust, time, wind; uniform vec2 origin;
+        uniform float chop, gust, time, wind, haze; uniform vec2 origin; uniform vec4 squall;
         varying vec2 p0; varying vec3 world;
         ${SKY}
         ${SEA_MAP_GLSL}
@@ -88,7 +93,8 @@ export class Ocean {
           float g = 0.;
           for (int i = 0; i < ${N_GUSTS}; i++) g += cos(dot(gusts[i].xy, p0) - gusts[i].z);
           g = clamp(g / 3., -1., 1.) * gust;
-          float local = wind * (1. + g);
+          float rain = 1. - smoothstep(.55, 1., length(p0 - squall.xy) / squall.z);
+          float local = (wind + squall.w * rain) * (1. + g);
 
           // Ripples need fixed world coordinates, wrapped to keep float precision.
           vec2 q = p0 + origin;
@@ -105,7 +111,8 @@ export class Ocean {
           vec3 lit = mix(vec3(.02, .24, .25), vec3(.06, .15, .15), storm);
           vec3 body = mix(deep, lit, clamp(world.y * .18 + steep * .7, 0., .8));
           body = mix(body, mix(vec3(.05, .33, .32), vec3(.10, .20, .19), storm), smoothstep(7., 1., depth) * .8); // shoals show pale
-          body *= 1. - clamp(g, -.5, .5) * .9;
+          body *= (1. - clamp(g, -.5, .5) * .9) * (1. - .45 * rain * step(.1, squall.w));
+          body *= mix(vec3(1.), vec3(.07, .09, .13), dark);
           vec3 c = mix(body, sky(normalize(refl)), fres * (1. - clamp(g, 0., .5) * .5));
 
           float foam = smoothstep(.17, .40, steep) * smoothstep(8., 18., local);
@@ -113,18 +120,21 @@ export class Ocean {
           // Surf wherever the bottom comes close to the surface
           float surf = smoothstep(2.6, .2, depth + .5 * sin(depth * 5. - time * 1.4)) * smoothstep(.3, .75, noise(q * .8 + time * .3) * .6 + noise(q * 3.1) * .4 + wind * .006);
           foam = max(foam, surf);
-          c = mix(c, vec3(.80, .85, .85) * (1. - storm * .35), foam * .9);
+          c = mix(c, vec3(.80, .85, .85) * (1. - storm * .35) * mix(vec3(1.), vec3(.12, .14, .18), dark), foam * .9);
 
           vec3 hz = sky(normalize(vec3(-v.x, .015, -v.z)));
-          c = mix(c, hz, 1. - exp(-dist * mix(${HAZE.fair}, ${HAZE.foul}, storm)));
+          c = mix(c, hz, 1. - exp(-dist * haze));
           gl_FragColor = vec4(c, 1.);
           #include <colorspace_fragment>
         }`,
     }));
     const dome = new THREE.Mesh(new THREE.SphereGeometry(5000, 32, 24), new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, uniforms: { sun: this.u.sun, storm: this.storm },
+      side: THREE.BackSide, depthWrite: false, uniforms: { sun: this.u.sun, storm: this.storm, dark: this.dark, murk: this.murk },
       vertexShader: `varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-      fragmentShader: `varying vec3 d; ${SKY} void main() { gl_FragColor = vec4(sky(normalize(d)), 1.);
+      fragmentShader: `varying vec3 d; ${SKY}
+        float star(vec3 p) { vec3 i = floor(p), q = fract(i * .1031); q += dot(q, q.yzx + 33.33); return step(.9975, fract((q.x + q.y) * q.z)) * smoothstep(.45, .1, length(fract(p) - .5)); }
+        void main() { vec3 n = normalize(d);
+        gl_FragColor = vec4(sky(n) + star(n * 130.) * dark * (1. - murk) * (1. - storm) * smoothstep(.02, .25, n.y) * .7, 1.);
         #include <colorspace_fragment>
       }`,
     }));
@@ -145,7 +155,13 @@ export class Ocean {
     this.u.wind.value = env.windKn;
     this.u.origin.value.set(x % 4096, z % 4096);
     this.u.time.value = time % 3600;
-    this.storm.value = THREE.MathUtils.smoothstep(env.seaKn, 14, 38);
+    const rain = env.squallAt(x, z), q = env.squall;
+    this.storm.value = Math.max(THREE.MathUtils.smoothstep(env.seaKn, 14, 38), 0.8 * rain);
+    this.dark.value = env.dark;
+    this.murk.value = env.murk;
+    this.haze.value = HAZE.fair + (HAZE.foul - HAZE.fair) * this.storm.value + 0.009 * env.murk + 0.002 * rain;
+    if (q) this.u.squall.value.set(q.x - x, q.z - z, q.r, q.kn);
+    else this.u.squall.value.w = 0;
   }
 }
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Boat, DEG, Env, KN } from './sim.ts';
-import { run } from './testkit.ts';
+import { route, run } from './testkit.ts';
 import { HEIGHT, MARKS, PORTS, REEF, WORLD, seabed } from './world.ts';
 
 const { nx, nz, cell, x0, z0 } = WORLD;
@@ -24,6 +24,10 @@ test('deep water joins every port, but the direct line from Merrow to Skarhaven 
     const near = Math.min(...PORTS.filter((o) => o !== p).map((o) => Math.hypot(o.x - p.x, o.z - p.z) / 1852));
     assert.ok(near > 1.2 && near < 2.5, `${p.name}: nearest port ${near.toFixed(1)} miles`);
   }
+});
+
+test('there is a way from every port to every other', () => {
+  for (const a of PORTS) for (const b of PORTS) if (a !== b) assert.ok(route(a, b).length >= 4, `${a.name} to ${b.name}`);
 });
 
 test('buoys float', () => { for (const m of MARKS) assert.ok(seabed.ground(m.x, m.z) < -2, JSON.stringify(m)); });

@@ -5,6 +5,16 @@ export const WORLD = { x0: -1700, z0: -5900, cell: 10, nx: 920, nz: 1040 };
 const { x0, z0, cell, nx, nz } = WORLD;
 const DEEP = -38;
 
+/** Sandbanks. `top` is the height of the crest and `uneven` how much it varies, which is what leaves the gaps. */
+export const BANKS = [
+  { name: 'Merrow Sand', x: 2250, z: 1150, long: 1000, wide: 190, lies: 35, top: -1.6, uneven: 7 },
+  { name: 'The Long Sand', x: 3250, z: 850, long: 1700, wide: 210, lies: 20, top: -1.4, uneven: 8 },
+  { name: 'Gannet Flats', x: 2650, z: -2950, long: 1100, wide: 330, lies: 75, top: -2.4, uneven: 6 },
+  { name: 'Skar Ridge', x: 2350, z: -1650, long: 1300, wide: 170, lies: 60, top: -1.8, uneven: 8 },
+  { name: 'Eastry Knolls', x: 4150, z: 1450, long: 900, wide: 240, lies: 340, top: -1.8, uneven: 9 },
+  { name: 'Aldric Spit', x: 2850, z: 2150, long: 1000, wide: 180, lies: 60, top: -1.2, uneven: 6 },
+];
+
 const hash = (x: number, y: number) => {
   const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
   return s - Math.floor(s);
@@ -28,12 +38,20 @@ const ISLANDS = [
   { x: 5600, z: 2000, r: 650, h: 90 },
 ];
 function land(x: number, z: number) {
-  let h = DEEP;
+  // Hills and hollows on the sea floor, flattening out to deep water at the edges of the map
+  const edge = Math.min(x - x0, z - z0, x0 + nx * cell - x, z0 + nz * cell - z);
+  let h = DEEP + 30 * noise(x / 330 + 40, z / 330) * Math.min(1, Math.max(0, edge / 900));
   for (const i of ISLANDS) {
     const dist = Math.hypot(x - i.x, z - i.z);
-    if (dist > i.r * 1.9) continue;
+    if (dist > i.r * 2.6) continue;
     const d = dist / i.r + (rough(x / 380, z / 380) - 0.5) * 0.9;
-    h = Math.max(h, d < 1 ? i.h * (1 - d) ** 0.85 * (0.5 + rough(x / 130, z / 130)) : (1 - d) * i.r * 0.11);
+    h = Math.max(h, d < 1 ? i.h * (1 - d) ** 0.85 * (0.5 + rough(x / 130, z / 130)) : (1 - d) * i.r * (0.04 + 0.11 * noise(x / 420 + 7, z / 420))); // some shores fall away, others shelve
+  }
+  for (const b of BANKS) {
+    const a = (b.lies * Math.PI) / 180, dx = x - b.x, dz = z - b.z;
+    const u = dx * Math.sin(a) - dz * Math.cos(a), v = dx * Math.cos(a) + dz * Math.sin(a);
+    const q = (2 * u / b.long) ** 2 + (2 * v / b.wide) ** 2;
+    if (q < 4) h = Math.max(h, Math.min(0.5, b.top + (noise(u / 170 + b.x, b.z) - 0.5) * b.uneven) - 10 * q);
   }
   return h;
 }
@@ -45,7 +63,7 @@ export type Port = {
   ux: number; uz: number; // the same as a unit vector
 };
 export const BERTH = 80; // m, radius that counts as arrived
-const BASIN = 85, CHANNEL = 750;
+const BASIN = 85, CHANNEL = 330;
 
 function port(name: string, island: { x: number; z: number }, out: number): Port {
   const ux = Math.sin(out), uz = -Math.cos(out);
@@ -73,6 +91,11 @@ export const REEFS = [
     rocks: [[0, 0, 60, 9], [110, 60, 34, -0.8], [-90, 70, 36, 2]],
     buoys: [[0, -200], [-230, 80], [250, 80], [10, 230]],
   },
+  // Lone rocks that nobody has marked. Only the chart will tell you.
+  { name: 'The Widow', x: 1450, z: -1150, rocks: [[0, 0, 40, -0.6]], buoys: [] },
+  { name: 'Old Harry', x: 2150, z: 250, rocks: [[0, 0, 38, -0.8]], buoys: [] },
+  { name: 'The Teeth', x: 3650, z: -2700, rocks: [[0, 0, 36, -0.5], [120, 60, 30, 1.5]], buoys: [] },
+  { name: 'Preacher', x: 3500, z: 1900, rocks: [[0, 0, 40, -0.7]], buoys: [] },
 ];
 export const REEF = REEFS.flatMap((f) => f.rocks.map(([x, z, r, h]) => ({ x: f.x + x, z: f.z + z, r, h })));
 
@@ -110,16 +133,32 @@ function sample(a: Float32Array | Uint8Array, stride: number, x: number, z: numb
   const i = Math.floor(u), j = Math.floor(v), n = (j * nx + i) * stride, s = u - i, t = v - j;
   return (a[n] * (1 - s) + a[n + stride] * s) * (1 - t) + (a[n + nx * stride] * (1 - s) + a[n + (nx + 1) * stride] * s) * t;
 }
+const SET = { x: Math.sin(70 * deg), z: -Math.cos(70 * deg) }; // which way the flood runs
 export const seabed: Seabed = {
+  rocky: (x, z) => REEF.some((r) => Math.hypot(x - r.x, z - r.z) < r.r * 2),
   ground: (x, z) => sample(HEIGHT, 1, x, z),
   shelter: (x, z) => sample(SEA_MAP, 2, x, z) / 255,
+  // Ideal flow past round islands: slack at each end, up to twice as fast round the headlands.
+  stream(x, z, out) {
+    let sx = SET.x, sz = SET.z;
+    for (const i of ISLANDS) {
+      const dx = x - i.x, dz = z - i.z, d2 = Math.max(i.r * i.r, dx * dx + dz * dz), k = (i.r * i.r) / d2;
+      const along = (2 * (SET.x * dx + SET.z * dz)) / d2;
+      sx -= k * (along * dx - SET.x);
+      sz -= k * (along * dz - SET.z);
+    }
+    const calm = this.shelter(x, z);
+    out.x = sx * calm;
+    out.z = sz * calm;
+    return out;
+  },
 };
 
 export type Mark = { x: number; z: number; kind: 'red' | 'green' | 'danger' | 'berth' };
 export const MARKS: Mark[] = REEFS.flatMap((f) => f.buoys.map(([x, z]) => ({ x: f.x + x, z: f.z + z, kind: 'danger' as const })));
 for (const p of PORTS) {
   // Coming in from sea: red to port, green to starboard.
-  for (const d of [250, 500, 750]) {
+  for (const d of [160, 330]) {
     MARKS.push({ x: p.x + p.ux * d - p.uz * 75, z: p.z + p.uz * d + p.ux * 75, kind: 'red' });
     MARKS.push({ x: p.x + p.ux * d + p.uz * 75, z: p.z + p.uz * d - p.ux * 75, kind: 'green' });
   }

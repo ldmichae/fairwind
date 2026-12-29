@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { DAY, HOUR, MORNING, hhmm } from './almanac.ts';
 import { EXCESS, PARTS, PATCH, PLANS, SAVINGS, TOW, board, giveUp, newCareer, parse, price, quote, repair, settle, wait } from './career.ts';
 import { Job } from './job.ts';
 import { Boat, LIMITS, STOCK } from './sim.ts';
@@ -13,10 +14,12 @@ const finished = (status: Job['status'], cargo = 1) => {
   return { c, job, boat: new Boat() };
 };
 
+const morning = (day: number) => (day - 1) * DAY + MORNING;
+
 test('every port, every day, offers three sane contracts and an easy one first', () => {
   for (let port = 0; port < PORTS.length; port++)
     for (let day = 1; day < 40; day++) {
-      const { contracts } = board({ ...newCareer(day * 7), day, port });
+      const { contracts } = board({ ...newCareer(day * 7), clock: morning(day) + (day % 5) * 700, port });
       assert.equal(contracts.length, 3);
       for (const k of contracts) {
         assert.ok(k.from === PORTS[port] && k.to !== k.from && k.pay > 80 && k.pay < 1200 && k.limit >= 30 * 60, JSON.stringify(k));
@@ -26,19 +29,25 @@ test('every port, every day, offers three sane contracts and an easy one first',
     }
 });
 
-test('reloading does not change the offers, a new day does', () => {
+test('reloading does not change the offers, a new day does, a few hours change only the pay', () => {
   const c = newCareer(9), offers = () => JSON.stringify(board(parse(JSON.stringify(c))!));
   const today = offers();
   assert.equal(offers(), today);
-  wait(c);
-  assert.notEqual(offers(), today);
+  const names = () => board(c).contracts.map((k) => k.goods + k.to.name).join();
+  const before = names();
+  wait(c, 3 * HOUR);
+  assert.equal(names(), before);
+  wait(c, DAY);
+  assert.notEqual(names(), before);
 });
 
 test('delivering pays, moves you and wears the boat', () => {
   const { c, job, boat } = finished('delivered', 0.5);
   boat.parts.main.health = 0.6;
+  job.time = 1200;
   assert.equal(settle(c, job, boat), Math.round(job.c.pay / 2));
-  assert.deepEqual([c.money, c.port, c.day, c.parts.main], [250 + job.earned, PORTS.indexOf(job.c.to), 2, 0.6]);
+  assert.deepEqual([c.money, c.port, c.trips, c.parts.main], [250 + job.earned, PORTS.indexOf(job.c.to), 1, 0.6]);
+  assert.equal(hhmm(c.clock), '16:00', 'eight hours at sea and one to unload');
 });
 
 test('sinking costs the excess, even into debt, and you keep a usable boat', () => {
@@ -51,15 +60,16 @@ test('sinking costs the excess, even into debt, and you keep a usable boat', () 
   const before = { ...c.parts };
   repair(c, 'hull'); // no credit
   assert.deepEqual([c.parts, c.money], [before, 250 - EXCESS]);
-  wait(c);
+  assert.equal(hhmm(c.clock), '07:00', 'the morning after');
+  wait(c, HOUR);
   assert.equal(c.money, 250 - EXCESS, 'waiting is free when broke');
   assert.ok(parse(JSON.stringify(c)), 'a debt can be saved');
 });
 
 test('broken gear comes home patched, never missing', () => {
-  const { c, boat } = finished('sailing');
+  const { c, boat, job } = finished('sailing');
   boat.parts.rig.health = 0;
-  giveUp(c, boat);
+  giveUp(c, boat, job);
   assert.deepEqual([c.money, c.port], [250 - TOW, 0]);
   assert.ok(c.parts.rig > 0 && c.parts.rig < 0.2);
 });
@@ -86,7 +96,7 @@ test('broke, with every part patched, you can still finish the easy job', (t) =>
   const { weather, contracts } = board(newCareer(11)), { env, job, boat } = embark(contracts[0], weather);
   for (const n of PARTS) boat.parts[n].health = PATCH[n];
   skipper(job, boat, env);
-  t.diagnostic(`${job.status}, peak ${weather.peak.toFixed(0)} kn, ${(boat.flood * 1000).toFixed(0)} L aboard, ${boat.log.map((l) => l.text).join('; ')}`);
+  t.diagnostic(`${job.status}, peak ${Math.max(...weather.forecast.map((f) => f.kn)).toFixed(0)} kn, ${(boat.flood * 1000).toFixed(0)} L aboard, ${boat.log.map((l) => l.text).join('; ')}`);
   assert.equal(job.status, 'delivered');
 });
 
@@ -102,6 +112,8 @@ test('the boat you design is paid for out of your savings, even into debt', () =
 test('a career saved before boats could be designed still loads', () => {
   const { boat: _, ...old } = newCareer(4);
   assert.deepEqual(parse(JSON.stringify(old))?.boat, STOCK);
+  const { length: __, ...short } = PLANS[1].spec;
+  assert.deepEqual(parse(JSON.stringify({ ...old, boat: short }))?.boat, PLANS[1].spec, 'and before you could choose a length');
 });
 
 test('nonsense saves are refused', () => {

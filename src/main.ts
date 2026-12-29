@@ -1,11 +1,16 @@
 import * as THREE from 'three';
-import { DUES, EXCESS, PARTS, PLANS, SAVINGS, TOW, board, giveUp, load, newCareer, price, quote, repair, save, settle, wait } from './career.ts';
+import { DAY, HOUR, SUNRISE, SUNSET, type Weather, dayOf, dice, fogOn, hhmm, tideAt, turnOf } from './almanac.ts';
+import { EXCESS, PARTS, PLANS, SAVINGS, RANKS, TOW, board, dues, giveUp, load, newCareer, price, quote, rank, repair, save, settle, untilMorning, wait } from './career.ts';
 import { Chart } from './chart.ts';
-import { type Contract, Job, type Weather, depart, legMiles, steady } from './job.ts';
+import { Events } from './events.ts';
+import { type Contract, Job, depart, legMiles, steady } from './job.ts';
 import { Land, fog } from './land.ts';
 import { BoatModel } from './model.ts';
 import { Ocean, SUN, Wake } from './ocean.ts';
-import { Boat, DEG, DT, type Design, Env, KN, LIMITS, MAX_RUDDER, PART_LABEL, type PartName, type Spec, build, helm, newWater, reefName, wrap } from './sim.ts';
+import { Boat, DEG, DT, type Design, Env, KN, LIMITS, MAX_RUDDER, PART_LABEL, type PartName, type Spec, build, compass, helm, newWater, reefName, wrap } from './sim.ts';
+import { Sights } from './sights.ts';
+import { Sound } from './sound.ts';
+import { risk } from './traffic.ts';
 import { BERTH, PORTS, seabed } from './world.ts';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -38,12 +43,14 @@ const ocean = new Ocean();
 const wake = new Wake();
 let model = new BoatModel(design);
 const land = new Land();
+const sights = new Sights(land.towers);
+const sound = new Sound();
 const chart = new Chart(document.querySelector('#chart canvas')!);
 scene.fog = fog;
 const sun = new THREE.DirectionalLight(0xfff0d8, 2.6);
 sun.position.copy(SUN);
 const hemi = new THREE.HemisphereLight(0xc4dbe6, 0x2c4a52, 1.6);
-scene.add(land.group, ocean.group, wake.mesh, model.group, sun, hemi);
+scene.add(land.group, sights.group, ocean.group, wake.mesh, model.group, sun, hemi);
 
 const resize = () => {
   renderer.setSize(innerWidth, innerHeight);
@@ -62,8 +69,9 @@ $('resume').addEventListener('click', () => menu.close());
 $('quit').addEventListener('click', () => {
   menu.close();
   if (job) {
-    giveUp(career, boat);
-    enterPort(`You gave up the contract and paid ${TOW} crowns for a tow back to ${PORTS[career.port].name}.`);
+    const found = job.bonus;
+    giveUp(career, boat, job);
+    enterPort(`You gave up the contract and paid ${TOW} crowns for a tow back to ${PORTS[career.port].name}.${found ? ` What you did on the way still earned ${crowns(found)}.` : ''}`);
   } else enterPort();
 });
 $('restart').addEventListener('click', () => {
@@ -73,7 +81,11 @@ $('restart').addEventListener('click', () => {
 });
 /** Cast off on a contract. The career only changes when the trip is over, so this also restarts one. */
 function begin(c: Contract, weather: Weather) {
-  job = new Job(c, weather);
+  // The same dice for the same contract, so a restart meets the same trip.
+  job = new Job(c, weather, new Events(dice(career.seed * 7919 + career.clock + c.pay)));
+  heard = -99;
+  horns = 0;
+  fairSky();
   weather.apply(env, 0);
   // The sea has had all night to settle to this wind.
   env.seaKn = env.windKn;
@@ -81,6 +93,11 @@ function begin(c: Contract, weather: Weather) {
   launch();
   boat.cargo = c.kg;
   for (const name of PARTS) boat.parts[name].health = career.parts[name];
+}
+/** Daylight, clear air, no tide and no squalls. */
+function fairSky() {
+  env.squall = null;
+  env.dark = env.murk = env.tideKn = 0;
 }
 function launch() {
   boat = new Boat(undefined, design);
@@ -91,18 +108,20 @@ function launch() {
   if (!plan.open) camYaw = boat.heading;
 }
 $('free').addEventListener('click', () => {
+  fairSky();
   for (const s of document.querySelectorAll('#conditions input')) s.dispatchEvent(new Event('input'));
   launch();
   brief.close();
 });
-$('wait').addEventListener('click', () => { wait(career); enterPort(); });
+$('wait').addEventListener('click', () => { wait(career, HOUR); enterPort(); });
+$('sleep').addEventListener('click', () => { wait(career, untilMorning(career)); enterPort(); });
 $('anew').addEventListener('click', () => { brief.close(); draw(); });
 
 // --- Designing a boat ---
 const plan = $('plan') as HTMLDialogElement;
 const field = (id: string) => $(`p-${id}`) as HTMLInputElement;
 const SIZES = Object.keys(LIMITS) as (keyof typeof LIMITS)[];
-const UNIT = { beam: 'm', draft: 'm', ballast: 'kg', sail: 'm²' };
+const UNIT = { length: 'm', beam: 'm', draft: 'm', ballast: 'kg', sail: 'm²' };
 for (const k of SIZES) [field(k).min, field(k).max] = LIMITS[k].map(String);
 function refit(spec: Spec) {
   design = build(spec);
@@ -113,7 +132,7 @@ function refit(spec: Spec) {
   launch();
 }
 const drawn = (): Spec => ({
-  name: field('name').value.trim() || 'Unnamed', paint: field('paint').value, canvas: field('canvas').value,
+  name: field('name').value.trim() || 'Unnamed', paint: field('paint').value, canvas: field('canvas').value, length: +field('length').value,
   beam: +field('beam').value, draft: +field('draft').value, ballast: +field('ballast').value, sail: +field('sail').value,
 });
 /** Show the design as it stands, and send it out on trial. */
@@ -129,7 +148,7 @@ function redraw() {
   // A breeze for the picture
   boat.main.angle = boat.jib.angle = boat.main.aoa = boat.jib.aoa = 0.35;
   boat.aw.speed = 6;
-  for (const id of ['t-up', 't-across', 't-lean', 't-right']) verdict(id, '…');
+  for (const id of ['t-up', 't-across', 't-fast', 't-lean', 't-right']) verdict(id, '…');
   trial = seaTrial(design);
 }
 const planButtons = PLANS.map(({ title, about, spec }) => {
@@ -149,7 +168,7 @@ for (const k of ['paint', 'canvas', ...SIZES]) field(k).addEventListener('input'
 const verdict = (id: string, words: string, bad = false) => { $(id).textContent = words; $(id).className = bad ? 'bad' : ''; };
 /** Sail the design for real, a little each frame, and report what it did. */
 function* seaTrial(d: Design) {
-  for (const [id, wind, off] of [['t-up', 12, 48], ['t-across', 12, 90], ['t-lean', 20, 60]] as const) {
+  for (const [id, wind, off] of [['t-up', 12, 48], ['t-across', 12, 90], ['t-fast', 20, 120], ['t-lean', 20, 60]] as const) {
     const sea = new Env({ windKn: wind, gust: 0, fetchKm: 5 }), b = new Boat(off * DEG, d);
     b.vel.copy(b.f).multiplyScalar(5.5 * KN); // already under way, to save time
     let speed = 0, heel = 0, n = 0;
@@ -164,6 +183,7 @@ function* seaTrial(d: Design) {
     if (b.time < 22) verdict(id, b.sunk ? 'Sinks' : 'Rolls over', true);
     else if (id === 't-lean') verdict(id, `${Math.round(heel / n / DEG)}°`, heel / n > 45 * DEG);
     else verdict(id, `${(speed / n / KN).toFixed(1)} kn`, speed / n < 2 * KN);
+    if (id === 't-fast' && b.planing > 0.5) $(id).textContent += ', planing';
   }
   // Push her past flat in still water, sails down, and see whether she gets up again.
   const pond = new Env({ windKn: 0, gust: 0 }), b = new Boat(0, d);
@@ -176,8 +196,10 @@ function* seaTrial(d: Design) {
 }
 let trial: Generator<void> | null = null;
 function draw() {
+  fairSky();
   document.body.classList.add('designing');
   $('keep').hidden = !started;
+  ($('p-gps') as HTMLInputElement).checked = false;
   start(PLANS[0].spec, PLANS[0].about, planButtons[0]);
   plan.showModal();
 }
@@ -190,7 +212,7 @@ function endDrawing() {
 }
 let started = !!saved; // whether there is a career to go back to
 $('commission').addEventListener('click', () => {
-  career = newCareer(Math.floor(Math.random() * 1e9), drawn());
+  career = newCareer(Math.floor(Math.random() * 1e9), drawn(), ($('p-gps') as HTMLInputElement).checked);
   started = true;
   endDrawing();
 });
@@ -204,6 +226,8 @@ function enterPort(news = '') {
   job = null;
   if (!save(career)) news += ' This browser will not store your progress, so it lasts until you close the page.';
   $('news').textContent = news;
+  fairSky();
+  board(career).weather.apply(env, 0); // the weather you would leave in
   launch();
   showPort();
   if (!brief.open) brief.showModal();
@@ -220,12 +244,13 @@ const press: Record<string, () => void> = {
     boat.jib.reef = up ? 0 : boat.jib.reefs.length - 1;
   },
   KeyC: () => { view = (view + 1) % 3; },
+  KeyN: () => { sound.toggle(); },
   KeyM: () => { $('chart').classList.toggle('big'); },
   Escape: () => {
     if ($('chart').classList.contains('big')) return press.KeyM();
     held.clear();
     $('menu-text').textContent = job
-      ? `Restart sails this contract again from port, undoing any damage. Giving up costs ${TOW} crowns for a tow, and the damage stays.`
+      ? `Restart sails this contract again from port, undoing any damage. Giving up costs ${TOW} crowns for a tow and some of your reputation, and the damage stays.`
       : 'Restart puts you back at the quay. Nothing you break while just sailing counts.';
     $('quit').textContent = job ? 'Give up' : 'Back to port';
     menu.showModal();
@@ -256,7 +281,6 @@ renderer.domElement.addEventListener('pointermove', (e) => {
 });
 renderer.domElement.addEventListener('wheel', (e) => { zoom = clamp(zoom * Math.exp(e.deltaY * 0.001), 9, 90); }, { passive: true });
 
-const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const slider = (id: string, show: (v: number) => string, set: (v: number) => void) => {
   const el = $(id) as HTMLInputElement;
   const apply = () => { set(+el.value); $(id + '-o').textContent = show(+el.value); };
@@ -264,7 +288,7 @@ const slider = (id: string, show: (v: number) => string, set: (v: number) => voi
   apply();
 };
 slider('wind', (v) => `${v} kn`, (v) => { env.windKn = v; });
-slider('from', (v) => `${COMPASS[Math.round(v / 45) % 8]} ${v}°`, (v) => { env.windFrom = v * DEG; });
+slider('from', (v) => `${compass(v * DEG)} ${v}°`, (v) => { env.windFrom = v * DEG; });
 slider('gust', (v) => `±${v}%`, (v) => { env.gust = v / 100; });
 slider('fetch', (v) => `${v} km`, (v) => { env.fetchKm = v; });
 
@@ -318,25 +342,31 @@ function condition(dt: number) {
   show('flood', boat.flood / (design.volume * 0.85), `${Math.round(boat.flood * 1000)} L`, boat.flood > 1);
 }
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-const compass = (rad: number) => COMPASS[((Math.round(rad / (Math.PI / 4)) % 8) + 8) % 8];
 const miles = (mi: number) => `${mi.toFixed(1)} mi`;
 function showPort() {
   const { weather, contracts } = board(career);
+  document.body.classList.toggle('compass', !career.gps);
   $('port').textContent = PORTS[career.port].name;
-  $('boat-name').textContent = career.boat.name;
-  $('purse').textContent = `Day ${career.day}, ${career.money < 0 ? `${crowns(-career.money)} in debt` : crowns(career.money)}`;
-  $('wait').textContent = career.money > 0 ? `Wait a day (${Math.min(DUES, career.money)} crowns)` : 'Wait a day';
+  $('boat-name').textContent = `${career.boat.name}, draws ${career.boat.draft.toFixed(1)} m`;
+  $('purse').textContent = `Day ${dayOf(career.clock)}, ${hhmm(career.clock)}, ${career.money < 0 ? `${crowns(-career.money)} in debt` : crowns(career.money)}`;
+  const { name } = rank(career.rep), next = RANKS.find((r) => r.at > career.rep);
+  $('rank').textContent = `${name} captain, reputation ${career.rep}.${next ? ` At ${next.at} you will be offered ${next.work} work, which pays better.` : ''}`;
+  $('outlook').textContent = outlook();
+  for (const [id, words, time] of [['wait', 'Wait an hour', HOUR], ['sleep', 'Wait until 07:00', untilMorning(career)]] as const) {
+    const cost = dues(career, time);
+    $(id).textContent = cost ? `${words} (${cost} crown${cost > 1 ? 's' : ''})` : words;
+  }
   $('offers').replaceChildren(...contracts.map((c) => {
     const take = el('button', 'Take it');
     take.setAttribute('aria-label', `Take ${c.goods} to ${c.to.name}`);
     take.addEventListener('click', () => { begin(c, weather); brief.close(); });
     const care = c.passengers ? `Keep the boat under ${steady(c)}° of heel.` : c.fragile > 1 ? 'Fragile.' : '';
     return el('li', '', el('div', '',
-      el('strong', `${c.goods} to ${c.to.name}`),
-      el('span', `${crowns(c.pay)}, ${miles(legMiles(c.from, c.to))}, within ${c.limit / 60} min. ${care}`)), take);
+      el('strong', `${c.special ? `${c.special}: ` : ''}${c.goods} to ${c.to.name}`),
+      el('span', `${crowns(c.pay)}, ${miles(legMiles(c.from, c.to))}, within ${c.limit / 60} min, by ${when(career.clock + c.limit)}. ${care}`)), take);
   }));
   $('forecast').querySelector('tbody')!.replaceChildren(...weather.forecast.map((f) => {
-    const when = el('th', f.t ? `${f.t / 60} minutes` : 'Now');
+    const when = el('th', f.t ? hhmm(career.clock + f.t) : 'Now');
     when.scope = 'row';
     return el('tr', '', when, el('td', `${Math.round(f.kn - f.sure)} to ${Math.round(f.kn + f.sure)} kn`), el('td', compass(f.from)));
   }));
@@ -360,46 +390,83 @@ function showPort() {
     return el('li', '', el('span', PART_LABEL[name]), meter, action);
   }));
 }
+/** The rest of the forecast, in words. */
+const when = (t: number) => `${hhmm(t)}${['', ' tomorrow'][dayOf(t) - dayOf(career.clock)] ?? ` on day ${dayOf(t)}`}`;
+function outlook() {
+  const { seed, clock: now } = career, h = (now % DAY) / HOUR, words = [];
+  words.push(h >= SUNRISE && h < SUNSET ? `Sunset is at ${hhmm(SUNSET * HOUR)}.` : `It is dark until sunrise at ${hhmm(SUNRISE * HOUR)}.`);
+  for (const day of [dayOf(now), dayOf(now) + 1]) {
+    const f = fogOn(seed, day);
+    if (f && f.to > now && f.from < now + 18 * HOUR) words.push(f.from > now ? `Fog expected from ${hhmm(f.from)} to about ${hhmm(f.to)}.` : `Fog until about ${hhmm(f.to)}.`);
+  }
+  const turn = turnOf(seed, now), [run, then] = tideAt(seed, now) > 0 ? ['east', 'west'] : ['west', 'east'];
+  words.push(`The tide runs ${run} until ${hhmm(turn)}, then ${then} until ${hhmm(turnOf(seed, turn + 1))}.`);
+  return words.join(' ');
+}
+const bearing = (x: number, z: number) => `${String(Math.round(Math.atan2(x - boat.pos.x, boat.pos.z - z) / DEG + 360) % 360).padStart(3, '0')}°`;
+let horns = 0;
+let heard = -99; // when the last news we announced came in
 function contract() {
   $('job').hidden = !job;
   $('conditions').hidden = !!job;
+  const e = job?.events;
+  const fresh = e && job!.status === 'sailing' && job!.time - e.newsAt < 14;
+  text('radio', fresh && !brief.open ? e.news : '');
+  if (fresh && e.newsAt !== heard) { heard = e.newsAt; sound.call(); }
+  if (e && e.traffic.horns > horns) {
+    horns = e.traffic.horns;
+    sound.horn(1);
+  }
   if (!job) return;
   const { c } = job, left = job.distance(boat);
   text('job-to', `${c.goods} to ${c.to.name}`);
-  text('job-time', clock(Math.max(0, c.limit - job.time)));
+  text('job-clock', hhmm(career.clock + job.time));
+  text('job-time', clock(Math.max(0, job.limit - job.time)));
   text('job-dist', left > 900 ? miles(left / 1852) : `${left.toFixed(0)} m`);
-  const brg = Math.atan2(c.to.x - boat.pos.x, boat.pos.z - c.to.z) / DEG;
-  text('job-brg', `${String(Math.round(brg + 360) % 360).padStart(3, '0')}°`);
+  text('job-brg', bearing(c.to.x, c.to.z));
+  text('job-tide', Math.hypot(env.cx, env.cz) < 0.1 * KN ? 'Slack' : `${(Math.hypot(env.cx, env.cz) / KN).toFixed(1)} kn to ${compass(Math.atan2(env.cx, -env.cz))}`);
+  const near = e!.finds.map((f) => {
+    if (f.kind === 'distress' && !career.gps) return `Mayday, ${f.name}: on the chart, ${clock(f.until - job!.time)} left`;
+    const d = Math.hypot(f.x - boat.pos.x, f.z - boat.pos.z);
+    return `${f.kind === 'distress' ? `Mayday, ${f.name}` : 'Salvage'}: ${d > 900 ? miles(d / 1852) : `${d.toFixed(0)} m`}, ${bearing(f.x, f.z)}, ${clock(f.until - job!.time)} left`;
+  });
+  if (env.squall) near.unshift(`Squall: ${miles(Math.hypot(env.squall.x - boat.pos.x, env.squall.z - boat.pos.z) / 1852)}, ${bearing(env.squall.x, env.squall.z)}`);
+  text('job-finds', near.join('\n'));
   text('job-load', c.passengers ? 'Goodwill' : 'Cargo');
   text('job-cargo', `${Math.round(job.cargo * 100)}%`);
-  text('job-wind', `${env.windKn.toFixed(0)} kn ${compass(env.windFrom)}`);
+  text('job-wind', `${env.knAt(boat.pos.x, boat.pos.z).toFixed(0)} kn ${compass(env.windFrom)}`);
   text('job-sea', `${env.hs.toFixed(1)} m`);
-  text('job-pay', String(Math.round(c.pay * job.cargo)));
+  text('job-pay', `${Math.round(c.pay * job.cargo)}${e!.bonus ? ` + ${e!.bonus}` : ''}`);
 }
 /** How it ended, and why. */
 function showEnd() {
-  const rocks = boat.log.some((l) => l.text.startsWith('Struck'));
+  const rocks = boat.log.some((l) => l.text.startsWith('Struck')), hit = boat.log.some((l) => l.text.startsWith('Hit by'));
   const why = boat.filledBy === 'hull'
-    ? rocks
-      ? 'She struck the bottom and filled through the broken hull. Pale water on the chart and around you is shallow.'
+    ? hit
+      ? 'She was run down, and filled through the broken hull. Ships hold their course, so keep a lookout and turn away early.'
+      : rocks
+      ? 'She struck the bottom and filled through the broken hull. The chart gives the depths, and the sounder tells you what you are over.'
       : 'She filled through a damaged hull. Slower, gentler sailing in steep seas saves the hull, and pumping early buys time.'
-    : env.windKn < 22
-      ? `She went over in only ${env.windKn.toFixed(0)} kn of wind and filled through the hatch. Less sail might have saved her, but so would a better design.`
+    : env.knAt(boat.pos.x, boat.pos.z) < 22
+      ? `She went over in only ${env.knAt(boat.pos.x, boat.pos.z).toFixed(0)} kn of wind and filled through the hatch. Less sail might have saved her, but so would a better design.`
       : 'She was laid on her side and filled through the hatch. Less sail, and keeping steep waves off the beam, keeps her upright.';
   let title = 'The boat has sunk', body = why;
   if (job) {
     const { c } = job, state = Math.round(job.cargo * 100);
-    const change = settle(career, job, boat);
+    const before = career.rep;
+    settle(career, job, boat);
     const upkeep = 'The boat is tied up there for you to see to.';
     [title, body] = {
       sailing: ['', ''],
       sunk: [c.passengers ? 'Lost at sea' : 'Lost with all cargo', `${why} ${c.passengers ? 'Everyone got off in the raft. ' : ''}The insurer finds you another boat, no better than the last, and leaves you ${EXCESS} crowns to pay.`],
-      delivered: [`${c.goods}, delivered`, `${crowns(change)} for ${c.passengers ? `passengers at ${state}% goodwill` : `cargo in ${state}% condition`}, with ${clock(c.limit - job.time)} to spare.`],
+      delivered: [`${c.goods}, delivered`, `${crowns(job.earned)} for ${c.passengers ? `passengers at ${state}% goodwill` : `cargo in ${state}% condition`}, with ${clock(job.limit - job.time)} to spare.`],
       late: ['Too late', `Nobody was still waiting in ${c.to.name}, so there is no pay. ${upkeep}`],
       ruined: c.passengers
         ? ['They want to get off', `Your passengers had enough and will not pay. They mind leaning past ${steady(c)}°, so reef early and ease the sheets. You put in at ${c.to.name}. ${upkeep}`]
         : ['Cargo ruined', `Too much was smashed or soaked to sell. Leaning past ${steady(c)}° throws it about, and water in the hold spoils it. You put in at ${c.to.name}. ${upkeep}`],
     }[job.status];
+    if (job.bonus) body += ` You also made ${crowns(job.bonus)} on the way.`;
+    if (career.rep !== before) body += ` Your reputation ${career.rep > before ? 'rises' : 'falls'} to ${career.rep}.`;
     if (!save(career)) body += ' This browser will not store your progress.';
   }
   $('lost-title').textContent = title;
@@ -414,12 +481,21 @@ function showEnd() {
 }
 
 // --- Instruments ---
+const where = (side: number) => ['ahead', 'to starboard', 'astern', 'to port'][((Math.round(side / (Math.PI / 2)) % 4) + 4) % 4];
 function hint(): string {
   if (boat.sunk || brief.open || lost.open || menu.open || plan.open) return '';
   const heel = Math.abs(boat.heel) / DEG, off = Math.abs(boat.aw.angle) / DEG;
   if (heel > 70) return 'Knocked down. Hang on.';
   if (boat.aground > 0 && boat.vel.length() < 0.5) return 'Aground. Try turning the sails to the wind to pull off, or press Esc to give up.';
+  for (const s of job?.events?.traffic.ships ?? []) {
+    const r = risk(s, boat, env);
+    if (r.when > 0 && r.when < 60 && r.near < s.long * 0.8 && r.off < 600) return `A ${s.kind} is coming at you, ${where(r.side)}. She will not turn.`;
+  }
+  const under = -seabed.ground(boat.pos.x, boat.pos.z) - design.spec.draft;
+  if (under < 1.2 && boat.vel.length() > 0.8) return `Shallow: ${Math.max(0, under).toFixed(1)} m under the keel.`;
   if (boat.flood > 0.15 && !boat.pumping) return `${(boat.flood * 1000).toFixed(0)} litres aboard. Hold P to pump.`;
+  const q = env.squall, off2 = q ? Math.hypot(q.x - boat.pos.x, q.z - boat.pos.z) - q.r : Infinity;
+  if (q && off2 < 600 && off2 > 0 && boat.main.reef === 0 && (q.x - boat.pos.x) * Math.sin(env.windFrom) - (q.z - boat.pos.z) * Math.cos(env.windFrom) > 0) return 'Squall close upwind. Reef now with 1 and 2.';
   if (boat.parts.rig.health === 0) return 'The mast is gone. You are adrift. Press Esc to give up.';
   for (const name of ['main', 'jib', 'rig'] as const)
     if (strain[name] > 1 && boat.parts[name].health > 0) return `${PART_LABEL[name]} is overloaded. Reef, or ease the sheets.`;
@@ -447,6 +523,12 @@ const turn = (id: string, y: number, a: number) => $(id).setAttribute('transform
 function instruments() {
   const heel = Math.round(boat.heel / DEG);
   text('kn', (boat.speed / KN).toFixed(1));
+  text('plane', boat.planing > 0.5 ? ' planing' : '');
+  const water = Math.max(0, -seabed.ground(boat.pos.x, boat.pos.z));
+  text('depth', `${water.toFixed(water < 10 ? 1 : 0)} m`);
+  $('depth').classList.toggle('bad', water < design.spec.draft + 1.5);
+  text('sog', `${(Math.hypot(boat.vel.x, boat.vel.z) / KN).toFixed(1)} kn`);
+  text('sound', sound.muted ? 'Off' : 'On');
   text('hdg', `${String(Math.round(boat.heading / DEG) % 360).padStart(3, '0')}°`);
   text('heel', heel ? `${Math.abs(heel)}° ${heel < 0 ? 'port' : 'stbd'}` : '0°');
   text('aws', `${(boat.aw.speed / KN).toFixed(0)} kn`);
@@ -476,13 +558,13 @@ function placeCamera(dt: number) {
     camera.clearViewOffset();
   }
   if (view === 1 && !boat.sunk) {
-    boat.arm(-4.4, 2.9, 0, eye).add(boat.pos);
+    boat.arm(-4.4 * design.long, 2.9, 0, eye).add(boat.pos);
     camera.up.copy(up).lerp(boat.u, 0.6).normalize(); // follow some of the roll: all of it is sickening
     const a = boat.heading + (yaw - 0.5);
     look.set(eye.x + 20 * Math.sin(a), eye.y - 20 * (pitch - 0.28) - 1, eye.z - 20 * Math.cos(a));
   } else {
     camera.up.copy(up);
-    const a = (view === 2 ? 0 : camYaw) + (view === 2 ? 0 : yaw), p = view === 2 ? 1.5 : pitch, d = view === 2 ? zoom * 3 : zoom;
+    const a = (view === 2 ? 0 : camYaw) + (view === 2 ? 0 : yaw), p = view === 2 ? 1.5 : pitch, d = (view === 2 ? zoom * 3 : zoom) * Math.max(1, design.long);
     look.copy(boat.pos).y = Math.max(boat.pos.y, -3); // watch from the surface as it goes down
     look.y += view === 2 ? 0 : 3.2;
     eye.set(look.x - Math.sin(a) * Math.cos(p) * d, look.y + Math.sin(p) * d, look.z + Math.cos(a) * Math.cos(p) * d);
@@ -518,17 +600,20 @@ renderer.setAnimationLoop((now) => {
     job?.update(DT, boat, env);
   }
   ocean.update(env, boat.pos.x, boat.pos.z, time);
-  sun.intensity = 2.6 - 1.9 * ocean.storm.value;
-  hemi.intensity = 1.6 - 0.5 * ocean.storm.value;
+  sun.intensity = (2.6 - 1.9 * ocean.storm.value) * (1 - 0.9 * env.murk) * (1 - 0.93 * env.dark);
+  hemi.intensity = (1.6 - 0.5 * ocean.storm.value) * (1 - 0.88 * env.dark);
   model.update(boat, time);
-  boat.arm(-4.6, 0, 0, eye).add(boat.pos);
+  boat.arm(-4.6 * design.long, 0, 0, eye).add(boat.pos);
   wake.update(env, eye.x, eye.z, boat.r, boat.speed, time);
-  land.update(env, ocean.storm.value);
+  land.update(env, ocean.storm.value, ocean.haze.value);
+  (wake.mesh.material as THREE.MeshBasicMaterial).color.copy(land.light);
   placeCamera(dt);
+  sights.update(env, boat, job?.events?.finds ?? [], job?.events?.traffic.ships ?? [], ocean.storm.value, ocean.haze.value, time, camera.position, land.light);
+  sound.update(dt, boat, env, paused || document.hidden);
   condition(dt);
   instruments();
   contract();
-  chart.draw(boat, env.windFrom, job?.c.from ?? PORTS[career.port], job?.c.to);
+  chart.draw(boat, env, job?.c.from ?? PORTS[career.port], job?.c.to, job?.events?.finds ?? [], $('chart').classList.contains('big'), career.gps);
   if ((boat.sunk || (job && job.status !== 'sailing')) && !lost.open && !brief.open) showEnd();
   renderer.render(scene, camera);
 });
@@ -537,4 +622,4 @@ if (saved) enterPort();
 else draw();
 
 // For poking at the simulation from the browser console during development.
-if (import.meta.env.DEV) Object.assign(window, { game: { env, get boat() { return boat; }, get job() { return job; }, get career() { return career; } } });
+if (import.meta.env.DEV) Object.assign(window, { game: { env, sound, get boat() { return boat; }, get job() { return job; }, get career() { return career; } } });

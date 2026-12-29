@@ -1,6 +1,7 @@
 // The chart: land, shoals, buoys, ports, and where you are.
-import { type Boat } from './sim.ts';
-import { HEIGHT, MARKS, PORTS, REEF, REEFS, WORLD } from './world.ts';
+import type { Find } from './events.ts';
+import { type Boat, type Env } from './sim.ts';
+import { BANKS, HEIGHT, MARKS, PORTS, REEF, REEFS, WORLD, seabed } from './world.ts';
 
 // Crop the empty sea round the edges of the map.
 const VIEW = { x0: -400, z0: -4700, w: 6400 };
@@ -11,6 +12,7 @@ type Spot = { name: string; x: number; z: number };
 export class Chart {
   private g: CanvasRenderingContext2D;
   private base = document.createElement('canvas');
+  private depths = document.createElement('canvas'); // the figures, too fine to read on the small chart
 
   constructor(canvas: HTMLCanvasElement) {
     this.base.width = canvas.width = W * FINE;
@@ -22,7 +24,7 @@ export class Chart {
       for (let u = 0; u < canvas.width; u++) {
         const i = Math.round((VIEW.x0 + u / FINE / K - WORLD.x0) / WORLD.cell), j = Math.round((VIEW.z0 + v / FINE / K - WORLD.z0) / WORLD.cell);
         const h = HEIGHT[j * WORLD.nx + i];
-        img.data.set(h > 0 ? [214, 196, 148, 255] : h > -3 ? [120, 176, 190, 255] : h > -8 ? [172, 208, 214, 255] : [226, 235, 232, 255], (v * canvas.width + u) * 4);
+        img.data.set(h > 0 ? [214, 196, 148, 255] : h > -2 ? [98, 158, 176, 255] : h > -5 ? [138, 188, 200, 255] : h > -10 ? [184, 214, 219, 255] : [226, 235, 232, 255], (v * canvas.width + u) * 4);
       }
     g.putImageData(img, 0, 0);
     g.scale(FINE, FINE);
@@ -49,11 +51,76 @@ export class Chart {
     g.textAlign = 'center';
     for (const p of PORTS) g.fillText(p.name, Math.min(W - 52, Math.max(56, this.x(p.x))), this.y(p.z) - 14);
     g.font = '14px "Segoe UI", sans-serif';
-    for (const f of REEFS) g.fillText(f.name, this.x(f.x), this.y(f.z) - 38);
+    // A rose and a scale, for working out a course and how long it will take
+    g.strokeStyle = '#14242b';
+    g.lineWidth = 1;
+    const cx = 66, cy = 590, mile = 1852 * K;
+    g.beginPath();
+    for (let a = 0; a < 360; a += 10) {
+      const s = Math.sin((a * Math.PI) / 180), c = -Math.cos((a * Math.PI) / 180), from = a % 90 ? (a % 30 ? 33 : 28) : 0;
+      g.moveTo(cx + s * from, cy + c * from);
+      g.lineTo(cx + s * 38, cy + c * 38);
+    }
+    g.moveTo(16, 678); g.lineTo(16, 686); g.lineTo(16 + mile, 686); g.lineTo(16 + mile, 678);
+    g.moveTo(16 + mile / 2, 681); g.lineTo(16 + mile / 2, 686);
+    g.stroke();
+    for (const [t, x, y] of [['000', 0, -43], ['090', 52, 5], ['180', 0, 53], ['270', -52, 5], ['1 mile', mile / 2 - 50, 82]] as const) g.fillText(t, cx + x, cy + y);
+    for (const f of REEFS) g.fillText(f.name, this.x(f.x), this.y(f.z) - (f.buoys.length ? 38 : 10));
+    g.font = 'italic 13px "Segoe UI", sans-serif';
+    for (const b of BANKS) g.fillText(b.name, this.x(b.x), this.y(b.z) + 4);
+    this.sound();
   }
 
   private x(x: number) { return (x - VIEW.x0) * K; }
   private y(z: number) { return (z - VIEW.z0) * K; }
+
+  /** Depths in metres. Each figure is the shallowest water round about, set down where it was found, as on a real chart. */
+  private sound() {
+    this.depths.width = W * FINE;
+    this.depths.height = H * FINE;
+    const g = this.depths.getContext('2d')!, STEP = 34;
+    g.scale(FINE, FINE);
+    g.fillStyle = '#33505c';
+    g.font = '10px "Segoe UI", sans-serif';
+    g.textAlign = 'center';
+    const land = (x: number, z: number) => [[70, 0], [-70, 0], [0, 70], [0, -70]].some(([i, j]) => seabed.ground(x + i, z + j) > 0);
+    const found: { x: number; y: number; h: number }[] = [];
+    for (let v = 0; v < H; v += STEP) for (let u = 0; u < W; u += STEP) {
+      const best = { x: 0, y: 0, h: -99 };
+      for (let j = 2; j < STEP; j += 1.5) for (let i = 2; i < STEP; i += 1.5) {
+        const X = VIEW.x0 + (u + i) / K, Z = VIEW.z0 + (v + j) / K, h = seabed.ground(X, Z);
+        if (h > best.h && h < -0.05 && !land(X, Z)) Object.assign(best, { x: u + i, y: v + j, h });
+      }
+      if (best.h > -99) found.push(best);
+    }
+    // Where two would overlap, the shallower one is the one to know about.
+    const kept: typeof found = [];
+    for (const f of found.sort((p, q) => q.h - p.h)) {
+      if (kept.some((k) => Math.abs(k.x - f.x) < 22 && Math.abs(k.y - f.y) < 12)) continue;
+      kept.push(f);
+      g.fillText(f.h > -10 ? (-f.h).toFixed(1) : (-f.h).toFixed(0), Math.min(W - 10, Math.max(10, f.x)), Math.min(H - 4, f.y + 3));
+    }
+  }
+
+  /** Arrows for the tidal stream, longer where it runs harder. */
+  private tide(kn: number) {
+    const { g } = this, s = { x: 0, z: 0 };
+    g.strokeStyle = 'rgb(20 80 120 / .55)';
+    g.lineWidth = 1.5;
+    g.beginPath();
+    for (let u = 22; u < W; u += 44) for (let v = 22; v < H; v += 44) {
+      seabed.stream(VIEW.x0 + u / K, VIEW.z0 + v / K, s);
+      const dx = s.x * kn * 12, dy = s.z * kn * 12, l = Math.hypot(dx, dy);
+      if (l < 3) continue;
+      const x = u + dx / 2, y = v + dy / 2, c = 4 / l;
+      g.moveTo(u - dx / 2, v - dy / 2);
+      g.lineTo(x, y);
+      g.moveTo(x - (dx + dy * 0.7) * c, y - (dy - dx * 0.7) * c);
+      g.lineTo(x, y);
+      g.lineTo(x - (dx - dy * 0.7) * c, y - (dy + dx * 0.7) * c);
+    }
+    g.stroke();
+  }
 
   /** Ring a port and put a coloured label over its plain name. */
   private port(p: Spot, word: string, colour: string) {
@@ -71,11 +138,38 @@ export class Chart {
     g.fillText(text, mid, y - 14);
   }
 
-  draw(b: Boat, windFrom: number, from: Spot, to: Spot | undefined) {
+  /** Without `gps` the chart is only paper: no boat, and nothing that gives your place away. */
+  draw(b: Boat, env: Env, from: Spot, to: Spot | undefined, finds: readonly Find[], big: boolean, gps: boolean) {
     const { g } = this;
     g.drawImage(this.base, 0, 0, W, H);
+    if (big) {
+      g.drawImage(this.depths, 0, 0, W, H);
+      if (env.tideKn) this.tide(env.tideKn);
+      g.fillStyle = '#14242b';
+      g.font = '14px "Segoe UI", sans-serif';
+      g.textAlign = 'center';
+      PORTS.forEach((p, i) => g.fillText(i ? `${i + 1} flashes` : '1 flash', Math.min(W - 36, Math.max(36, this.x(p.x))), this.y(p.z) + 25));
+    }
+    if (gps && env.squall) {
+      g.fillStyle = 'rgb(40 55 70 / .45)';
+      g.beginPath();
+      g.arc(this.x(env.squall.x), this.y(env.squall.z), env.squall.r * K, 0, 7);
+      g.fill();
+    }
     this.port(from, 'From', '#1d5f8a');
     if (to) this.port(to, 'To', '#b3431f');
+    for (const f of finds) {
+      if (!gps && f.kind === 'salvage') continue; // you saw it from the deck, so it would show where you are
+      const x = this.x(f.x), y = this.y(f.z), sos = f.kind === 'distress';
+      g.fillStyle = sos ? '#c4142a' : '#8a4b00';
+      g.beginPath();
+      g.arc(x, y, sos ? 11 : 8, 0, 7);
+      g.fill();
+      g.fillStyle = '#fff';
+      g.font = `700 ${sos ? 17 : 12}px "Segoe UI", sans-serif`;
+      g.textAlign = 'center';
+      g.fillText(sos ? '!' : '?', x, y + (sos ? 6 : 4));
+    }
     const mark = (x: number, y: number, a: number, colour: string, path: [number, number][]) => {
       g.save();
       g.translate(x, y);
@@ -87,8 +181,8 @@ export class Chart {
       g.restore();
     };
     const edge = (v: number, hi: number) => Math.min(hi - 8, Math.max(8, v));
-    mark(edge(this.x(b.pos.x), W), edge(this.y(b.pos.z), H), b.heading, '#b3261e', [[0, -11], [6, 8], [0, 4], [-6, 8]]);
+    if (gps) mark(edge(this.x(b.pos.x), W), edge(this.y(b.pos.z), H), b.heading, '#b3261e', [[0, -11], [6, 8], [0, 4], [-6, 8]]);
     // Wind arrow, blowing the way the wind goes
-    mark(W - 24, H - 26, windFrom + Math.PI, '#14242b', [[0, -16], [7, -3], [2, -3], [2, 15], [-2, 15], [-2, -3], [-7, -3]]);
+    mark(W - 24, H - 26, env.windFrom + Math.PI, '#14242b', [[0, -16], [7, -3], [2, -3], [2, 15], [-2, 15], [-2, -3], [-7, -3]]);
   }
 }

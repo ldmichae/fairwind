@@ -1,33 +1,8 @@
-// A contract, its weather, and how it ends. No rendering.
+// A contract and how it ends. No rendering.
+import { type Weather } from './almanac.ts';
+import { type Events } from './events.ts';
 import { type Boat, DEG, type Env, KN, wrap } from './sim.ts';
 import { BERTH, type Port } from './world.ts';
-
-type Spell = { t: number; kn: number; from: number };
-/** A front passes: the wind builds and swings. The forecast knows roughly how, less surely further ahead. */
-export class Weather {
-  forecast: (Spell & { sure: number })[];
-  peak: number; // kn
-  private truth: Spell[];
-
-  constructor(rand: () => number) {
-    const start = 11 + rand() * 4, from = rand() * 2 * Math.PI, veer = (20 + rand() * 50) * DEG;
-    this.peak = 15 + rand() * 18;
-    const shape = [0, 0.35, 1, 0.75];
-    this.forecast = shape.map((s, i) => ({ t: i * 900, kn: start + (this.peak - start) * s, from: from + (veer * i) / 3, sure: 1 + 1.5 * i }));
-    this.truth = this.forecast.map((f, i) => ({ t: f.t, kn: f.kn + (rand() * 2 - 1) * f.sure, from: f.from + (rand() * 2 - 1) * 9 * i * DEG }));
-  }
-
-  apply(env: Env, t: number) {
-    const last = this.truth.length - 1;
-    let i = 0;
-    while (i < last - 1 && t > this.truth[i + 1].t) i++;
-    const a = this.truth[i], b = this.truth[i + 1], s = Math.min(1, (t - a.t) / (b.t - a.t));
-    env.windKn = a.kn + (b.kn - a.kn) * s;
-    env.windFrom = a.from + wrap(b.from - a.from) * s;
-    env.gust = 0.15 + env.windKn * 0.004;
-    env.fetchKm = 30;
-  }
-}
 
 export type Contract = {
   from: Port;
@@ -38,6 +13,7 @@ export type Contract = {
   passengers: boolean; // people mind leaning over long before crates do
   pay: number;
   limit: number; // seconds
+  special?: string; // why it pays better than most
 };
 /** Heel at which the load starts to suffer, degrees. */
 export const steady = (c: Contract) => (c.passengers ? 24 : 35);
@@ -51,18 +27,24 @@ export class Job {
   status: 'sailing' | 'delivered' | 'sunk' | 'late' | 'ruined' = 'sailing';
   private alongside = 0;
 
-  constructor(c: Contract, weather: Weather) {
+  events?: Events;
+
+  constructor(c: Contract, weather: Weather, events?: Events) {
     this.c = c;
+    this.events = events;
     this.weather = weather;
   }
 
   get earned() { return this.status === 'delivered' ? Math.round(this.c.pay * this.cargo) : 0; }
+  get bonus() { return this.status === 'sunk' ? 0 : this.events?.bonus ?? 0; }
+  get limit() { return this.c.limit + (this.events?.grace ?? 0); }
   distance(b: Boat) { return Math.hypot(this.c.to.x - b.pos.x, this.c.to.z - b.pos.z); }
 
   update(dt: number, b: Boat, env: Env) {
     if (this.status !== 'sailing') return;
     this.time += dt;
     this.weather.apply(env, this.time);
+    this.events?.update(dt, this.time, b, env, this.c.to);
     // Crates tumble and people suffer when the boat lies over. Nobody likes a flooded hold.
     const over = Math.max(0, Math.abs(b.heel) / DEG - steady(this.c)) / 25;
     this.cargo -= over * (this.c.passengers ? 0.004 : 0.04) * this.c.fragile * dt;
@@ -74,7 +56,7 @@ export class Job {
     // A boat on her side or swamped has bigger problems: let her recover or go down first.
     else if (this.cargo < 0.25 && Math.abs(b.heel) < 60 * DEG && b.flood < 3) this.status = 'ruined';
     else if (this.alongside > 3) this.status = 'delivered';
-    else if (this.time > this.c.limit) this.status = 'late';
+    else if (this.time > this.limit) this.status = 'late';
   }
 }
 

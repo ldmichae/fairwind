@@ -19,7 +19,12 @@
   dd { margin: 0; text-align: right; min-width: 72px; }
   #speed, dd, output { font-variant-numeric: tabular-nums; }
   #hint { z-index: 2; position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); padding: 8px 14px; font-size: 16px; }
-  #hint:empty { display: none; }
+  .compass .fix { display: none; }
+  #plan .check { justify-content: flex-start; gap: 8px; }
+  #hint:empty, #radio:empty { display: none; }
+  #radio { z-index: 2; left: 50%; top: 16px; transform: translateX(-50%); width: min(400px, 36vw); background: rgb(12 28 36 / .93); border-left: 4px solid #e8a33d; font-size: 15px; }
+  #job-finds { white-space: pre-line; margin: 10px 0 0; color: #ffce85; }
+  #job-finds:empty { display: none; }
   #conditions, #job { right: 16px; top: 16px; width: 230px; }
   [hidden] { display: none !important; }
   #job h2 { font-size: 16px; margin: 0; }
@@ -64,10 +69,10 @@
   #plan label { display: flex; justify-content: space-between; margin-top: 8px; }
   #plan p { margin: 2px 0 0; }
   #plan p:last-child { position: sticky; bottom: -18px; margin: 10px -22px -18px; padding: 10px 22px 16px; background: rgb(12 28 36); }
-  #trial .bad { color: #ff9c80; font-weight: 600; }
+  #depth.bad, #trial .bad { color: #ff9c80; font-weight: 600; }
   #plan h2 { font-size: 16px; margin: 12px 0 0; }
   #plan dl { margin-top: 4px; }
-  #plans { display: flex; gap: 6px; }
+  #plans { display: flex; flex-wrap: wrap; gap: 6px; }
   #plans button { padding: 5px 10px; margin: 0 !important; }
   #plans [aria-pressed=true] { background: #e8a33d; color: #14242b; }
   input[type=text] { width: 100%; box-sizing: border-box; font: inherit; color: inherit; background: rgb(255 255 255 / .08); border: 1px solid #a9bcc2; border-radius: 4px; padding: 5px 8px; }
@@ -92,7 +97,7 @@
 </style>
 </head>
 <body>
-<div class="panel" id="chart"><canvas role="img" aria-label="Chart of the five ports and the reefs between them, and your position"></canvas></div>
+<div class="panel" id="chart"><canvas role="img" aria-label="Chart of the five ports and the reefs between them"></canvas></div>
 <details class="panel" id="keys">
   <summary>Controls</summary>
   <table>
@@ -106,6 +111,7 @@
     <tr><td>P (hold)</td><td>Pump water out</td></tr>
     <tr><td>C, drag, wheel</td><td>Camera</td></tr>
     <tr><td>M</td><td>Large chart on / off</td></tr>
+    <tr><td>N</td><td>Sound on / off</td></tr>
     <tr><td>Esc</td><td>Pause, restart or give up</td></tr>
   </table>
 </details>
@@ -113,14 +119,17 @@
 <section class="panel" id="job" aria-label="Contract" hidden>
   <h2 id="job-to"></h2>
   <dl>
+    <dt>Clock</dt><dd id="job-clock"></dd>
     <dt>Time left</dt><dd id="job-time"></dd>
-    <dt>Distance</dt><dd id="job-dist"></dd>
-    <dt>Bearing</dt><dd id="job-brg"></dd>
+    <dt class="fix">Distance</dt><dd class="fix" id="job-dist"></dd>
+    <dt class="fix">Bearing</dt><dd class="fix" id="job-brg"></dd>
     <dt id="job-load"></dt><dd id="job-cargo"></dd>
     <dt>Wind</dt><dd id="job-wind"></dd>
     <dt>Waves</dt><dd id="job-sea"></dd>
+    <dt class="fix">Tide</dt><dd class="fix" id="job-tide"></dd>
     <dt>Pays</dt><dd id="job-pay"></dd>
   </dl>
+  <p id="job-finds"></p>
 </section>
 
 <section class="panel" id="conditions" aria-label="Conditions">
@@ -146,36 +155,41 @@
     <path id="g-wind" d="M0 -64 L-9 -92 H9Z" fill="#e8a33d"/>
   </svg>
   <div>
-    <div id="speed"><span id="kn"></span> <small>kn</small></div>
+    <div id="speed"><span id="kn"></span> <small>kn<span id="plane"></span></small></div>
     <dl>
+      <dt class="fix">Over ground</dt><dd class="fix" id="sog"></dd>
       <dt>Heading</dt><dd id="hdg"></dd>
+      <dt>Depth</dt><dd id="depth"></dd>
       <dt>Heel</dt><dd id="heel"></dd>
       <dt>Wind felt</dt><dd id="aws"></dd>
       <dt>Mainsail</dt><dd id="main"></dd>
       <dt>Jib</dt><dd id="jib"></dd>
       <dt>Trim</dt><dd id="trim"></dd>
       <dt>Helm</dt><dd id="helm"></dd>
+      <dt>Sound</dt><dd id="sound"></dd>
     </dl>
   </div>
 </section>
 <section class="panel" id="boat" aria-label="Condition of the boat"></section>
 <dialog class="panel" id="brief" aria-labelledby="port">
   <header><h1 id="port" tabindex="-1"></h1><p id="purse"></p></header>
+  <p id="rank" class="quiet"></p>
   <p id="news"></p>
   <div id="desk">
     <section>
       <h2>Work</h2>
       <ul id="offers"></ul>
-      <p class="quiet">Arrive between the orange buoys off the quay, below 2.5 knots. Pale water and red crosses on the chart mean rocks. Yellow buoys mark their edges.</p>
+      <p class="quiet">Arrive between the orange buoys off the quay, below 2.5 knots. The large chart (M) gives depths in metres. The darker the blue the shallower, and red crosses are rocks. Not all of them are buoyed. Out there an hour goes by every two and a half minutes, so 55 minutes of sailing is 22 hours by the clock.</p>
     </section>
     <section>
       <h2>Weather</h2>
-      <table id="forecast"><thead><tr><th scope="col">From now</th><th scope="col">Wind</th><th scope="col">From</th></tr></thead><tbody></tbody></table>
+      <table id="forecast"><thead><tr><th scope="col">Time</th><th scope="col">Wind</th><th scope="col">From</th></tr></thead><tbody></tbody></table>
+      <p class="quiet" id="outlook"></p>
       <h2 id="boat-name"></h2>
       <ul id="yard"></ul>
     </section>
   </div>
-  <footer><button id="wait" class="plain"></button><button id="free" class="plain">Just sail</button><button id="anew" class="plain">New career</button></footer>
+  <footer><button id="wait" class="plain"></button><button id="sleep" class="plain"></button><button id="free" class="plain">Just sail</button><button id="anew" class="plain">New career</button></footer>
 </dialog>
 <dialog class="panel" id="plan" aria-labelledby="plan-title">
   <h1 id="plan-title">Design your boat</h1>
@@ -183,9 +197,12 @@
   <p class="quiet" id="about"></p>
   <label for="p-name">Name</label>
   <input id="p-name" type="text" maxlength="24" autocomplete="off">
+  <label for="p-length">Length <output id="p-length-o"></output></label>
+  <input type="range" id="p-length" step="0.5">
+  <p class="quiet">Longer is faster, but costs more to buy and repair.</p>
   <label for="p-beam">Beam <output id="p-beam-o"></output></label>
   <input type="range" id="p-beam" step="0.1">
-  <p class="quiet">Wider leans less but pushes more water.</p>
+  <p class="quiet">Wider leans less but pushes more water. Wide and light can plane.</p>
   <label for="p-draft">Keel depth <output id="p-draft-o"></output></label>
   <input type="range" id="p-draft" step="0.1">
   <p class="quiet">Deeper grips upwind but finds rocks sooner.</p>
@@ -196,10 +213,14 @@
   <input type="range" id="p-sail" step="1">
   <p class="quiet">More speed in light wind, more strain in strong.</p>
   <div id="colours"><label for="p-paint">Hull</label><input type="color" id="p-paint"><label for="p-canvas">Sails</label><input type="color" id="p-canvas"></div>
+  <h2>Navigation</h2>
+  <label class="check"><input type="checkbox" id="p-gps"> Show my position on the chart</label>
+  <p class="quiet">Leave this off to find your own way by compass, chart and landmarks. It cannot be changed later in the career.</p>
   <h2>Sea trial</h2>
   <dl id="trial" aria-live="polite">
     <dt>Upwind, 12 kn wind</dt><dd id="t-up"></dd>
     <dt>Across the wind, 12 kn</dt><dd id="t-across"></dd>
+    <dt>Wind behind the beam, 20 kn</dt><dd id="t-fast"></dd>
     <dt>Lean under full sail, 20 kn</dt><dd id="t-lean"></dd>
     <dt>Tipped past her side</dt><dd id="t-right"></dd>
     <dt>Price</dt><dd id="t-price"></dd>
@@ -218,6 +239,7 @@
   <ol id="log"></ol>
   <button id="again">Back to port</button>
 </dialog>
+<div class="panel" id="radio" role="status"></div>
 <div class="panel" id="hint" role="status"></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
