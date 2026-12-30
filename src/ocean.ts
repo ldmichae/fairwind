@@ -253,9 +253,9 @@ export class Wake {
 
   constructor() {
     const N = Wake.N, idx: number[] = [];
-    for (let i = 0; i < N - 1; i++) for (const j of [3 * i, 3 * i + 1]) idx.push(j, j + 1, j + 3, j + 1, j + 4, j + 3);
-    this.geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 9), 3));
-    this.geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(N * 12), 4));
+    for (let i = 0; i < N - 1; i++) for (let j = 5 * i; j < 5 * i + 4; j++) idx.push(j, j + 1, j + 5, j + 1, j + 6, j + 5);
+    this.geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 15), 3));
+    this.geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(N * 20), 4));
     this.geo.setIndex(idx);
     this.mesh = new THREE.Mesh(this.geo, new THREE.MeshBasicMaterial({
       vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide,
@@ -276,13 +276,14 @@ export class Wake {
     for (let i = 0; i < this.pts.length; i++) {
       const p = this.pts[i], age = now - p.t, half = 1.1 + age * 0.09;
       const a = Math.min(0.5, p.s * 0.09) * Math.min(1, (age * p.s) / 2.5) * Math.max(0, 1 - age / 24) * (1 - i / Wake.N); // fades in, for when the stern lifts clear
-      for (const side of [-1, 0, 1]) { // foam fades to nothing at the edges
-        const X = p.x + p.rx * half * side, Z = p.z + p.rz * half * side, v = 3 * i + 1 + side;
-        pos.setXYZ(v, X, env.water(X, Z, this.w).y + 0.06, Z);
-        col.setXYZW(v, 0.8, 0.88, 0.88, side ? 0 : a);
+      // Foam fades to nothing at the edges. Fewer strips than this and wave crests poke through them.
+      for (const side of [-1, -0.5, 0, 0.5, 1]) {
+        const X = p.x + p.rx * half * side, Z = p.z + p.rz * half * side, v = 5 * i + 2 + 2 * side;
+        pos.setXYZ(v, X, env.water(X, Z, this.w).y + 0.06 + 0.001 * i, Z); // higher further off, where the sea is drawn more coarsely
+        col.setXYZW(v, 0.8, 0.88, 0.88, a * (1 - Math.abs(side)));
       }
     }
-    this.geo.setDrawRange(0, Math.max(0, this.pts.length - 1) * 12);
+    this.geo.setDrawRange(0, Math.max(0, this.pts.length - 1) * 24);
     pos.needsUpdate = col.needsUpdate = true;
   }
 }
