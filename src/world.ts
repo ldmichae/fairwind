@@ -111,8 +111,21 @@ const smooth = (lo: number, hi: number, x: number) => {
 };
 
 export const HEIGHT = new Float32Array(nx * nz);
-/** Two bytes a cell, shared with the ocean shader: wave shelter, and depth / 25 m. */
-export const SEA_MAP = new Uint8Array(nx * nz * 2);
+/** The way to the open ocean, where the swell comes from. The islands stop some of it. */
+export const OCEAN = 225 * deg;
+/** How much smaller the swell is right behind an island, which leaves about what the same wind raises between the islands. */
+export const LEE = 0.5;
+function lee(x: number, z: number) {
+  let most = 0;
+  for (const i of ISLANDS) {
+    const dx = x - i.x, dz = z - i.z;
+    const behind = -dx * Math.sin(OCEAN) + dz * Math.cos(OCEAN), aside = Math.abs(dx * Math.cos(OCEAN) + dz * Math.sin(OCEAN));
+    if (behind > 0) most = Math.max(most, (1 - smooth(0.6 * i.r, 1.2 * i.r, aside)) * (1 - smooth(2 * i.r, 6 * i.r, behind)));
+  }
+  return most;
+}
+/** Four bytes a cell, shared with the ocean shader: wave shelter, depth / 25 m, and shelter from the ocean swell. The last is spare. */
+export const SEA_MAP = new Uint8Array(nx * nz * 4);
 for (let j = 0; j < nz; j++)
   for (let i = 0; i < nx; i++) {
     const x = x0 + i * cell, z = z0 + j * cell, n = j * nx + i;
@@ -123,21 +136,22 @@ for (let j = 0; j < nz; j++)
       calm = Math.min(calm, 0.25 + 0.75 * smooth(150, 700, Math.hypot(x - p.x, z - p.z)));
     }
     HEIGHT[n] = h;
-    SEA_MAP[2 * n] = Math.round(255 * calm * smooth(0, 9, -h));
-    SEA_MAP[2 * n + 1] = Math.round(Math.min(1, Math.max(0, -h / 25)) * 255);
+    SEA_MAP[4 * n] = Math.round(255 * calm * smooth(0, 9, -h));
+    SEA_MAP[4 * n + 1] = Math.round(Math.min(1, Math.max(0, -h / 25)) * 255);
+    SEA_MAP[4 * n + 2] = Math.round(255 * lee(x, z));
   }
 
 /** Bilinear lookup, clamped at the edges, which are all open water. */
-function sample(a: Float32Array | Uint8Array, stride: number, x: number, z: number) {
+function sample(a: Float32Array | Uint8Array, stride: number, x: number, z: number, at = 0) {
   const u = Math.min(nx - 1.001, Math.max(0, (x - x0) / cell)), v = Math.min(nz - 1.001, Math.max(0, (z - z0) / cell));
-  const i = Math.floor(u), j = Math.floor(v), n = (j * nx + i) * stride, s = u - i, t = v - j;
+  const i = Math.floor(u), j = Math.floor(v), n = (j * nx + i) * stride + at, s = u - i, t = v - j;
   return (a[n] * (1 - s) + a[n + stride] * s) * (1 - t) + (a[n + nx * stride] * (1 - s) + a[n + (nx + 1) * stride] * s) * t;
 }
 const SET = { x: Math.sin(70 * deg), z: -Math.cos(70 * deg) }; // which way the flood runs
 export const seabed: Seabed = {
   rocky: (x, z) => REEF.some((r) => Math.hypot(x - r.x, z - r.z) < r.r * 2),
   ground: (x, z) => sample(HEIGHT, 1, x, z),
-  shelter: (x, z) => sample(SEA_MAP, 2, x, z) / 255,
+  shelter: (x, z, swell = 0) => (sample(SEA_MAP, 4, x, z) / 255) * (swell ? 1 - (LEE * swell * sample(SEA_MAP, 4, x, z, 2)) / 255 : 1),
   // Ideal flow past round islands: slack at each end, up to twice as fast round the headlands.
   stream(x, z, out) {
     let sx = SET.x, sz = SET.z;

@@ -1,6 +1,6 @@
 // Things that happen on the way: squalls, salvage and distress calls. No rendering.
 import { dice } from './almanac.ts';
-import { type Boat, DEG, type Env, KN, compass } from './sim.ts';
+import { type Boat, DEG, type Env, KN } from './sim.ts';
 import { Traffic } from './traffic.ts';
 import { PORTS, seabed } from './world.ts';
 
@@ -55,7 +55,7 @@ export class Events {
         }
       }
       const kind = this.bag.pop()!;
-      if (kind === 'squall') this.brew(t, b, env);
+      if (kind === 'squall') this.brew(b, env);
       else if (!this.place(kind, t, b, dest)) {
         // Hemmed in just here: try again a little further on.
         this.bag.unshift(kind);
@@ -91,22 +91,20 @@ export class Events {
           return false;
         }
       }
-      if (t < f.until) return true;
-      if (f.kind === 'distress') this.say(t, `The lifeboat got to ${f.name} in the end.`);
-      return false;
+      return t < f.until;
     });
     this.beside = beside ? this.beside + dt : 0;
   }
 
+  // None of these is announced. Keeping a lookout is the skipper's job.
   /** A squall starts upwind and comes down the wind, near enough to matter and far enough off to dodge or reef for. */
-  private brew(t: number, b: Boat, env: Env) {
+  private brew(b: Boat, env: Env) {
     if (env.squall) return;
     const r = 330 + this.rand() * 150, side = (this.rand() * 2 - 1) * 260, sin = Math.sin(env.windFrom), cos = Math.cos(env.windFrom);
     env.squall = {
       x: b.pos.x + sin * 1700 + cos * side, z: b.pos.z - cos * 1700 + sin * side, r,
       kn: Math.min(10 + this.rand() * 10, Math.max(6, 44 - env.windKn)), veer: 25 * DEG,
     };
-    this.say(t, `Squall coming from the ${compass(env.windFrom)}. Reef early, or steer across its path to dodge it.`);
   }
 
   private place(kind: Find['kind'], t: number, b: Boat, dest: { x: number; z: number }) {
@@ -117,12 +115,7 @@ export class Events {
       if (!open(b.pos, x, z, d)) continue;
       const pick = (list: string[]) => list[Math.floor(this.rand() * list.length)];
       const pay = Math.round((far ? 150 + this.rand() * 100 : 25 + this.rand() * 55) / 5) * 5;
-      const f: Find = { kind, name: pick(far ? YACHTS : FLOTSAM), x, z, pay, until: t + (far ? 600 + d * 0.4 : 480) };
-      this.finds.push(f);
-      if (far) this.deeds -= 2; // word gets round if you sail on by; the rescue more than makes it up
-      this.say(t, far
-        ? `Mayday from the yacht ${f.name}: dismasted and taking on water. Her position is on the chart. Come alongside below 2.5 knots.`
-        : `Something in the water, ${Math.round(d / 50) * 50} m ${compass(a)}: ${f.name}. Pass close by below 4 knots to pick it up.`);
+      this.finds.push({ kind, name: pick(far ? YACHTS : FLOTSAM), x, z, pay, until: t + (far ? 600 + d * 0.4 : 480) });
       return true;
     }
     return false;

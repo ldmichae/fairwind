@@ -1,5 +1,4 @@
 // The chart: land, shoals, buoys, ports, and where you are.
-import type { Find } from './events.ts';
 import { type Boat, type Env } from './sim.ts';
 import { BANKS, HEIGHT, MARKS, PORTS, REEF, REEFS, WORLD, seabed } from './world.ts';
 
@@ -139,7 +138,7 @@ export class Chart {
   }
 
   /** Without `gps` the chart is only paper: no boat, and nothing that gives your place away. */
-  draw(b: Boat, env: Env, from: Spot, to: Spot | undefined, finds: readonly Find[], big: boolean, gps: boolean) {
+  draw(b: Boat, env: Env, from: Spot, to: Spot | undefined, big: boolean, gps: boolean) {
     const { g } = this;
     g.drawImage(this.base, 0, 0, W, H);
     if (big) {
@@ -150,26 +149,8 @@ export class Chart {
       g.textAlign = 'center';
       PORTS.forEach((p, i) => g.fillText(i ? `${i + 1} flashes` : '1 flash', Math.min(W - 36, Math.max(36, this.x(p.x))), this.y(p.z) + 25));
     }
-    if (gps && env.squall) {
-      g.fillStyle = 'rgb(40 55 70 / .45)';
-      g.beginPath();
-      g.arc(this.x(env.squall.x), this.y(env.squall.z), env.squall.r * K, 0, 7);
-      g.fill();
-    }
     this.port(from, 'From', '#1d5f8a');
     if (to) this.port(to, 'To', '#b3431f');
-    for (const f of finds) {
-      if (!gps && f.kind === 'salvage') continue; // you saw it from the deck, so it would show where you are
-      const x = this.x(f.x), y = this.y(f.z), sos = f.kind === 'distress';
-      g.fillStyle = sos ? '#c4142a' : '#8a4b00';
-      g.beginPath();
-      g.arc(x, y, sos ? 11 : 8, 0, 7);
-      g.fill();
-      g.fillStyle = '#fff';
-      g.font = `700 ${sos ? 17 : 12}px "Segoe UI", sans-serif`;
-      g.textAlign = 'center';
-      g.fillText(sos ? '!' : '?', x, y + (sos ? 6 : 4));
-    }
     const mark = (x: number, y: number, a: number, colour: string, path: [number, number][]) => {
       g.save();
       g.translate(x, y);

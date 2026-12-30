@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DAY, HOUR, darkness, dayOf, fogOn, hhmm, murkAt, tideAt, turnOf, weatherFrom, windAt } from './almanac.ts';
+import { DAY, HOUR, seaFor, darkness, dayOf, fogOn, hhmm, murkAt, tideAt, turnOf, weatherFrom, windAt } from './almanac.ts';
 import { newCareer, parse, untilMorning, wait } from './career.ts';
-import { Env, wrap } from './sim.ts';
+import { DEG, Env, newWater, wrap } from './sim.ts';
+import { seabed } from './world.ts';
 
 test('the clock reads right', () => {
   assert.deepEqual([hhmm(0), hhmm(7 * HOUR), hhmm(DAY - 1), hhmm(DAY + 13.5 * HOUR)], ['00:00', '07:00', '23:59', '13:30']);
@@ -22,6 +23,23 @@ test('wind, light and tide run on without a jump, whenever you leave', () => {
   weatherFrom(5, 4000).apply(now, 3 * HOUR);
   weatherFrom(5, 4000 + 3 * HOUR).apply(later, 0);
   for (const k of ['windKn', 'windFrom', 'dark', 'murk', 'tideKn'] as const) assert.equal(now[k], later[k], k);
+});
+
+test('a south-westerly brings the ocean in, and the islands stop some of it', () => {
+  const sw = 225 * DEG;
+  assert.ok(seaFor(26, sw) > 2.4 && seaFor(26, sw) < 3.5 && seaFor(17, sw) > 1.6, `${seaFor(26, sw).toFixed(1)} m`);
+  for (const from of [0, 45, 90, 135, 315]) assert.ok(seaFor(33, from * DEG) < 2, `${from}`);
+  const height = (x: number, z: number, swell: number) => {
+    const e = new Env({ windKn: 26, windFrom: sw, fetchKm: 100 }), w = newWater();
+    e.seabed = seabed;
+    e.swell = swell;
+    let sum = 0;
+    for (let i = 0; i < 400; i++) sum += Math.abs(e.water(x + (i % 20) * 9, z + Math.floor(i / 20) * 9, w).y);
+    return sum;
+  };
+  // North-east of the big western island, and out in the open
+  assert.ok(height(1000, -1100, 1) < 0.65 * height(1000, -1100, 0));
+  assert.ok(height(3000, 200, 1) > 0.95 * height(3000, 200, 0));
 });
 
 test('the forecast gets surer as the hour gets nearer', () => {

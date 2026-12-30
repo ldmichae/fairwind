@@ -1,5 +1,5 @@
 // Money, upkeep, the contracts on offer, and the saved game. No rendering.
-import { DAY, HOUR, MORNING, type Weather, darkness, dice, murkAt, weatherFrom } from './almanac.ts';
+import { DAY, HOUR, MORNING, type Weather, darkness, dice, murkAt, seaFor, weatherFrom } from './almanac.ts';
 import { type Contract, type Job, legMiles } from './job.ts';
 import { type Boat, LIMITS, PART_LABEL, type PartName, STOCK, type Spec } from './sim.ts';
 import { PORTS } from './world.ts';
@@ -77,6 +77,8 @@ export function board(c: Career): { weather: Weather; contracts: Contract[] } {
   const sky = dice(c.seed * 2003 + c.trips * 331 + day * 7); // its own dice, so special work does not change the rest
   // Rough, dark or foggy going pays better, judged on what the next few hours hold.
   const soon = c.clock + 4 * HOUR, peak = Math.max(...weather.forecast.map((f) => f.kn));
+  const sea = Math.max(...weather.forecast.map((f) => seaFor(f.kn, f.from)));
+  const rough = 1 + Math.max(0, peak - 20) / 40 + Math.max(0, sea - 1.6) / 3;
   const blind = 1 + 0.15 * darkness(soon) + 0.2 * Math.max(murkAt(c.seed, c.clock), murkAt(c.seed, soon));
   const from = PORTS[c.port];
   const others = PORTS.filter((p) => p !== from).sort((a, b) => legMiles(from, a) - legMiles(from, b));
@@ -91,13 +93,13 @@ export function board(c: Career): { weather: Weather; contracts: Contract[] } {
   const first = pick(others), second = pick(others.filter((p) => p !== first));
   for (const [to, passengers] of [[first, false], [second, rand() < 0.6]] as const) {
     const { rate, ...load } = pick(passengers ? PEOPLE : GOODS.filter((g) => g.goods !== contracts.at(-1)!.goods));
-    const miles = legMiles(from, to), danger = 1 + Math.max(0, peak - 20) / 40;
-    contracts.push({ from, to, ...load, passengers, pay: tidy((60 + 105 * miles) * rate * danger * blind, 5), limit: minutes(miles, 1) });
+    const miles = legMiles(from, to);
+    contracts.push({ from, to, ...load, passengers, pay: tidy((60 + 105 * miles) * rate * rough * blind, 5), limit: minutes(miles, 1) });
   }
   for (const { load, ease, extra, at, special } of SPECIAL) {
     if (c.rep < at) break;
     const to = others[Math.floor(sky() * others.length)], miles = legMiles(from, to);
-    contracts.push({ from, to, ...load, special, pay: tidy((60 + 105 * miles) * extra * blind, 5), limit: minutes(miles, ease) });
+    contracts.push({ from, to, ...load, special, pay: tidy((60 + 105 * miles) * extra * rough * blind, 5), limit: minutes(miles, ease) });
   }
   return { weather, contracts };
 }

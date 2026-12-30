@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DAY, HOUR, SUNRISE, SUNSET, type Weather, dayOf, dice, fogOn, hhmm, tideAt, turnOf } from './almanac.ts';
+import { DAY, HOUR, SUNRISE, SUNSET, type Weather, dayOf, dice, fogOn, hhmm, seaFor, tideAt, turnOf } from './almanac.ts';
 import { EXCESS, PARTS, PLANS, SAVINGS, RANKS, TOW, board, dues, giveUp, load, newCareer, price, quote, rank, repair, save, settle, untilMorning, wait } from './career.ts';
 import { Chart } from './chart.ts';
 import { Events } from './events.ts';
@@ -10,7 +10,6 @@ import { Ocean, SUN, Wake } from './ocean.ts';
 import { Boat, DEG, DT, type Design, Env, KN, LIMITS, MAX_RUDDER, PART_LABEL, type PartName, type Spec, build, compass, helm, newWater, reefName, wrap } from './sim.ts';
 import { Sights } from './sights.ts';
 import { Sound } from './sound.ts';
-import { risk } from './traffic.ts';
 import { BERTH, PORTS, seabed } from './world.ts';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -97,6 +96,7 @@ function begin(c: Contract, weather: Weather) {
 /** Daylight, clear air, no tide and no squalls. */
 function fairSky() {
   env.squall = null;
+  env.swell = 0;
   env.dark = env.murk = env.tideKn = 0;
 }
 function launch() {
@@ -368,7 +368,7 @@ function showPort() {
   $('forecast').querySelector('tbody')!.replaceChildren(...weather.forecast.map((f) => {
     const when = el('th', f.t ? hhmm(career.clock + f.t) : 'Now');
     when.scope = 'row';
-    return el('tr', '', when, el('td', `${Math.round(f.kn - f.sure)} to ${Math.round(f.kn + f.sure)} kn`), el('td', compass(f.from)));
+    return el('tr', '', when, el('td', `${Math.round(f.kn - f.sure)} to ${Math.round(f.kn + f.sure)} kn`), el('td', compass(f.from)), el('td', `${seaFor(f.kn, f.from).toFixed(1)} m`));
   }));
   $('yard').replaceChildren(...PARTS.map((name) => {
     const health = career.parts[name], meter = el('meter');
@@ -401,6 +401,7 @@ function outlook() {
   }
   const turn = turnOf(seed, now), [run, then] = tideAt(seed, now) > 0 ? ['east', 'west'] : ['west', 'east'];
   words.push(`The tide runs ${run} until ${hhmm(turn)}, then ${then} until ${hhmm(turnOf(seed, turn + 1))}.`);
+  words.push('The ocean lies to the south-west. Wind from there brings big seas, smaller on the north-east side of the islands.');
   return words.join(' ');
 }
 const bearing = (x: number, z: number) => `${String(Math.round(Math.atan2(x - boat.pos.x, boat.pos.z - z) / DEG + 360) % 360).padStart(3, '0')}°`;
@@ -425,17 +426,10 @@ function contract() {
   text('job-dist', left > 900 ? miles(left / 1852) : `${left.toFixed(0)} m`);
   text('job-brg', bearing(c.to.x, c.to.z));
   text('job-tide', Math.hypot(env.cx, env.cz) < 0.1 * KN ? 'Slack' : `${(Math.hypot(env.cx, env.cz) / KN).toFixed(1)} kn to ${compass(Math.atan2(env.cx, -env.cz))}`);
-  const near = e!.finds.map((f) => {
-    if (f.kind === 'distress' && !career.gps) return `Mayday, ${f.name}: on the chart, ${clock(f.until - job!.time)} left`;
-    const d = Math.hypot(f.x - boat.pos.x, f.z - boat.pos.z);
-    return `${f.kind === 'distress' ? `Mayday, ${f.name}` : 'Salvage'}: ${d > 900 ? miles(d / 1852) : `${d.toFixed(0)} m`}, ${bearing(f.x, f.z)}, ${clock(f.until - job!.time)} left`;
-  });
-  if (env.squall) near.unshift(`Squall: ${miles(Math.hypot(env.squall.x - boat.pos.x, env.squall.z - boat.pos.z) / 1852)}, ${bearing(env.squall.x, env.squall.z)}`);
-  text('job-finds', near.join('\n'));
   text('job-load', c.passengers ? 'Goodwill' : 'Cargo');
   text('job-cargo', `${Math.round(job.cargo * 100)}%`);
   text('job-wind', `${env.knAt(boat.pos.x, boat.pos.z).toFixed(0)} kn ${compass(env.windFrom)}`);
-  text('job-sea', `${env.hs.toFixed(1)} m`);
+  text('job-sea', `${(env.hs * seabed.shelter(boat.pos.x, boat.pos.z, env.swell)).toFixed(1)} m`);
   text('job-pay', `${Math.round(c.pay * job.cargo)}${e!.bonus ? ` + ${e!.bonus}` : ''}`);
 }
 /** How it ended, and why. */
@@ -481,21 +475,12 @@ function showEnd() {
 }
 
 // --- Instruments ---
-const where = (side: number) => ['ahead', 'to starboard', 'astern', 'to port'][((Math.round(side / (Math.PI / 2)) % 4) + 4) % 4];
 function hint(): string {
   if (boat.sunk || brief.open || lost.open || menu.open || plan.open) return '';
   const heel = Math.abs(boat.heel) / DEG, off = Math.abs(boat.aw.angle) / DEG;
   if (heel > 70) return 'Knocked down. Hang on.';
   if (boat.aground > 0 && boat.vel.length() < 0.5) return 'Aground. Try turning the sails to the wind to pull off, or press Esc to give up.';
-  for (const s of job?.events?.traffic.ships ?? []) {
-    const r = risk(s, boat, env);
-    if (r.when > 0 && r.when < 60 && r.near < s.long * 0.8 && r.off < 600) return `A ${s.kind} is coming at you, ${where(r.side)}. She will not turn.`;
-  }
-  const under = -seabed.ground(boat.pos.x, boat.pos.z) - design.spec.draft;
-  if (under < 1.2 && boat.vel.length() > 0.8) return `Shallow: ${Math.max(0, under).toFixed(1)} m under the keel.`;
   if (boat.flood > 0.15 && !boat.pumping) return `${(boat.flood * 1000).toFixed(0)} litres aboard. Hold P to pump.`;
-  const q = env.squall, off2 = q ? Math.hypot(q.x - boat.pos.x, q.z - boat.pos.z) - q.r : Infinity;
-  if (q && off2 < 600 && off2 > 0 && boat.main.reef === 0 && (q.x - boat.pos.x) * Math.sin(env.windFrom) - (q.z - boat.pos.z) * Math.cos(env.windFrom) > 0) return 'Squall close upwind. Reef now with 1 and 2.';
   if (boat.parts.rig.health === 0) return 'The mast is gone. You are adrift. Press Esc to give up.';
   for (const name of ['main', 'jib', 'rig'] as const)
     if (strain[name] > 1 && boat.parts[name].health > 0) return `${PART_LABEL[name]} is overloaded. Reef, or ease the sheets.`;
@@ -613,7 +598,7 @@ renderer.setAnimationLoop((now) => {
   condition(dt);
   instruments();
   contract();
-  chart.draw(boat, env, job?.c.from ?? PORTS[career.port], job?.c.to, job?.events?.finds ?? [], $('chart').classList.contains('big'), career.gps);
+  chart.draw(boat, env, job?.c.from ?? PORTS[career.port], job?.c.to, $('chart').classList.contains('big'), career.gps);
   if ((boat.sunk || (job && job.status !== 'sailing')) && !lost.open && !brief.open) showEnd();
   renderer.render(scene, camera);
 });

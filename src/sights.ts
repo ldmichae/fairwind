@@ -77,6 +77,7 @@ export class Sights {
   private lamp = new THREE.PointLight(0xffd6a0, 0, 30, 1.5); // the boat's own, so you can see the deck
   private marks: THREE.Points;
   private tall: THREE.Points;
+  private flare: THREE.Points;
   private towers: THREE.Vector3[];
 
   constructor(towers: THREE.Vector3[]) {
@@ -116,8 +117,10 @@ export class Sights {
     };
     this.marks = points(MARKS.length, 12);
     this.lamps = points(FLEET * LAMPS, 13);
-    this.tall = points(towers.length + 1, 34); // the last is a distress flare
-    this.group.add(this.rain, this.cloud, this.lamp, this.marks, this.tall, this.lamps);
+    this.tall = points(towers.length, 34);
+    this.flare = points(1, 30);
+    (this.flare.material as THREE.PointsMaterial).blending = THREE.NormalBlending; // stays red against a bright sky
+    this.group.add(this.rain, this.cloud, this.lamp, this.marks, this.tall, this.lamps, this.flare);
   }
 
   update(env: Env, b: Boat, finds: readonly Find[], ships: readonly Vessel[], storm: number, haze: number, time: number, eye: THREE.Vector3, night: THREE.Color) {
@@ -192,7 +195,8 @@ export class Sights {
       put(this.tall, i, p.x, p.y, p.z, t < (i + 1) * 1.2 && t % 1.2 < 0.45 ? need : 0, [1, 0.95, 0.8]);
     });
     const sos = finds.find((f) => f.kind === 'distress'), rise = (time % 9) / 9;
-    put(this.tall, this.towers.length, sos?.x ?? 0, 5 + 90 * Math.sin(Math.PI * Math.min(1, rise * 1.3)), sos?.z ?? 0, sos && rise < 0.77 ? 1 : 0, [1, 0.12, 0.05]);
-    for (const p of [this.marks, this.tall, this.lamps]) for (const a of Object.values(p.geometry.attributes)) (a as THREE.BufferAttribute).needsUpdate = true;
+    this.flare.visible = !!sos && rise < 0.77;
+    put(this.flare, 0, sos?.x ?? 0, 5 + 90 * Math.sin(Math.PI * Math.min(1, rise * 1.3)), sos?.z ?? 0, 1, [1, 0.08, 0.04]);
+    for (const p of [this.marks, this.tall, this.lamps, this.flare]) for (const a of Object.values(p.geometry.attributes)) (a as THREE.BufferAttribute).needsUpdate = true;
   }
 }

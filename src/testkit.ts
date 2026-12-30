@@ -58,7 +58,7 @@ export function skipper(job: Job, boat: Boat, env: Env) {
       look = job.time + 5;
       if (sees(boat.pos, way[1])) way.shift(); // no need to touch every mark
     }
-    const strong = env.windKn > 26 ? 2 : env.windKn > 19 || job.c.passengers ? 1 : 0;
+    const strong = env.windKn > 26 || env.hs > 2.3 ? 2 : env.windKn > 19 || job.c.passengers ? 1 : 0;
     boat.main.reef = strong;
     boat.jib.reef = Math.min(1, strong);
     if (way.length <= 2 && Math.hypot(berth.x - boat.pos.x, berth.z - boat.pos.z) < 330) {

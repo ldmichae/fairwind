@@ -1,19 +1,18 @@
 // Draws the sea and sky. The vertex shader sums the same waves as Env.water().
 import * as THREE from 'three';
-import { SEA_MAP, WORLD } from './world.ts';
+import { LEE, SEA_MAP, WORLD } from './world.ts';
 import { Env, N_GUSTS, N_WAVES, newWater } from './sim.ts';
 
 export const HAZE = { fair: 0.00022, foul: 0.0011 }; // per metre
 export const SUN = new THREE.Vector3(-0.55, 0.42, -0.6).normalize();
 
-const seaMap = new THREE.DataTexture(SEA_MAP, WORLD.nx, WORLD.nz, THREE.RGFormat);
+const seaMap = new THREE.DataTexture(SEA_MAP, WORLD.nx, WORLD.nz, THREE.RGBAFormat);
 seaMap.minFilter = seaMap.magFilter = THREE.LinearFilter;
-seaMap.unpackAlignment = 1;
 seaMap.needsUpdate = true;
 /** x: how much of the waves get here, y: depth / 25 m. Matches shelter() in world.ts. */
 const SEA_MAP_GLSL = /* glsl */ `
-  uniform sampler2D seaMap; uniform vec2 centre;
-  vec2 seaAt(vec2 p) { return texture2D(seaMap, ((p + centre - vec2(${WORLD.x0}., ${WORLD.z0}.)) / ${WORLD.cell}. + .5) / vec2(${WORLD.nx}., ${WORLD.nz}.)).xy; }`;
+  uniform sampler2D seaMap; uniform vec2 centre; uniform float lee;
+  vec2 seaAt(vec2 p) { vec3 s = texture2D(seaMap, ((p + centre - vec2(${WORLD.x0}., ${WORLD.z0}.)) / ${WORLD.cell}. + .5) / vec2(${WORLD.nx}., ${WORLD.nz}.)).xyz; return vec2(s.x * (1. - lee * s.z), s.y); }`;
 
 const SKY = /* glsl */ `
   uniform vec3 sun; uniform float storm, dark, murk;
@@ -39,7 +38,7 @@ export class Ocean {
   private u = {
     waves: { value: this.waves }, gusts: { value: this.gusts }, chop: { value: 1 }, gust: { value: 0 },
     origin: { value: new THREE.Vector2() }, time: { value: 0 }, wind: { value: 0 },
-    sun: { value: SUN }, storm: this.storm, dark: this.dark, murk: this.murk, haze: this.haze, squall: { value: new THREE.Vector4(0, 0, 1, 0) }, seaMap: { value: seaMap }, centre: { value: new THREE.Vector2() },
+    sun: { value: SUN }, storm: this.storm, dark: this.dark, murk: this.murk, haze: this.haze, squall: { value: new THREE.Vector4(0, 0, 1, 0) }, seaMap: { value: seaMap }, centre: { value: new THREE.Vector2() }, lee: { value: 0 },
   };
   private sea: THREE.Mesh;
 
@@ -150,6 +149,7 @@ export class Ocean {
     for (let i = 0; i < N_GUSTS; i++)
       this.gusts[i].set(env.gkx[i], env.gkz[i], (env.gphase[i] - env.gkx[i] * x - env.gkz[i] * z) % (2 * Math.PI));
     this.u.centre.value.set(x, z);
+    this.u.lee.value = LEE * env.swell;
     this.u.chop.value = env.chop;
     this.u.gust.value = env.gust;
     this.u.wind.value = env.windKn;

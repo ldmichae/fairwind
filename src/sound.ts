@@ -82,7 +82,7 @@ export class Sound {
     o.stop(t + seconds);
   }
 
-  /** The radio: two pips before a message. */
+  /** Two pips: something is safely aboard. */
   call() {
     if (!this.ctx) return;
     this.tone('sine', 880, 880, 0.16, 0.12);

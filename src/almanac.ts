@@ -1,6 +1,7 @@
 // The clock, and everything that follows it: wind, daylight, fog and tide. All worked out from the career's seed
 // and the time, so it carries on from one trip to the next and cannot be rerolled by reloading. No rendering.
-import { DEG, type Env, wrap } from './sim.ts';
+import { DEG, Env, wrap } from './sim.ts';
+import { OCEAN } from './world.ts';
 
 /** A clock runs in seconds of play. An hour aboard passes in two and a half minutes. */
 export const HOUR = 150;
@@ -62,6 +63,15 @@ export function windAt(seed: number, clock: number) {
   return { kn: mix(a.kn, b.kn), from: a.from + wrap(b.from - a.from) * s, off: mix(a.off, b.off), veer: mix(a.veer, b.veer) };
 }
 
+/** 1 when the wind blows straight in from the ocean, 0 when it comes over land. */
+export function swellAt(from: number) {
+  const s = 1 - fade(30, 80, Math.abs(wrap(from - OCEAN)) / DEG);
+  return s * s * (3 - 2 * s);
+}
+const fetchFor = (from: number) => 30 + 70 * swellAt(from);
+/** Wave height in open water, m, once the sea has answered the wind. */
+export const seaFor = (windKn: number, from: number) => new Env({ windKn, fetchKm: fetchFor(from) }).hs;
+
 /** Some calmer days start in fog. When it comes and goes, or null. */
 export function fogOn(seed: number, day: number) {
   const r = dice(seed * 2003 + day * 7);
@@ -90,7 +100,8 @@ export function weatherFrom(seed: number, clock: number): Weather {
       env.windKn = w.kn;
       env.windFrom = w.from;
       env.gust = 0.15 + w.kn * 0.004;
-      env.fetchKm = 30;
+      env.swell = swellAt(w.from);
+      env.fetchKm = fetchFor(w.from);
       env.dark = darkness(clock + t);
       env.murk = murkAt(seed, clock + t);
       env.tideKn = tideAt(seed, clock + t);

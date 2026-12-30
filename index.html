@@ -23,8 +23,6 @@
   #plan .check { justify-content: flex-start; gap: 8px; }
   #hint:empty, #radio:empty { display: none; }
   #radio { z-index: 2; left: 50%; top: 16px; transform: translateX(-50%); width: min(400px, 36vw); background: rgb(12 28 36 / .93); border-left: 4px solid #e8a33d; font-size: 15px; }
-  #job-finds { white-space: pre-line; margin: 10px 0 0; color: #ffce85; }
-  #job-finds:empty { display: none; }
   #conditions, #job { right: 16px; top: 16px; width: 230px; }
   [hidden] { display: none !important; }
   #job h2 { font-size: 16px; margin: 0; }
@@ -129,7 +127,6 @@
     <dt class="fix">Tide</dt><dd class="fix" id="job-tide"></dd>
     <dt>Pays</dt><dd id="job-pay"></dd>
   </dl>
-  <p id="job-finds"></p>
 </section>
 
 <section class="panel" id="conditions" aria-label="Conditions">
@@ -179,11 +176,11 @@
     <section>
       <h2>Work</h2>
       <ul id="offers"></ul>
-      <p class="quiet">Arrive between the orange buoys off the quay, below 2.5 knots. The large chart (M) gives depths in metres. The darker the blue the shallower, and red crosses are rocks. Not all of them are buoyed. Out there an hour goes by every two and a half minutes, so 55 minutes of sailing is 22 hours by the clock.</p>
+      <p class="quiet">Arrive between the orange buoys off the quay, below 2.5 knots. The large chart (M) gives depths in metres. The darker the blue the shallower, and red crosses are rocks. Not all of them are buoyed. Keep a lookout, because nobody will warn you of squalls, ships or anyone in trouble: red flares mean a yacht needs taking off, so stop beside her. Out there an hour goes by every two and a half minutes, so 55 minutes of sailing is 22 hours by the clock.</p>
     </section>
     <section>
       <h2>Weather</h2>
-      <table id="forecast"><thead><tr><th scope="col">Time</th><th scope="col">Wind</th><th scope="col">From</th></tr></thead><tbody></tbody></table>
+      <table id="forecast"><thead><tr><th scope="col">Time</th><th scope="col">Wind</th><th scope="col">From</th><th scope="col">Waves</th></tr></thead><tbody></tbody></table>
       <p class="quiet" id="outlook"></p>
       <h2 id="boat-name"></h2>
       <ul id="yard"></ul>

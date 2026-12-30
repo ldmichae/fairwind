@@ -22,10 +22,14 @@ test('something happens every few minutes, in water you can reach', () => {
   const seen = new Set<string>();
   for (let seed = 1; seed < 12; seed++) {
     const { env, job, boat, events } = trip(seed);
-    let news = 0, quiet = 0, last = -99, longest = 0;
+    let news = 0, quiet = 0, longest = 0;
+    const met = new Set<object>();
     for (let t = 0; t < 1200; t += 0.5) {
       job.update(0.5, boat, env);
-      if (events.newsAt !== last) { news++; last = events.newsAt; longest = Math.max(longest, quiet); quiet = 0; } else quiet += 0.5;
+      const fresh = [env.squall, ...events.finds].filter((o) => o && !met.has(o));
+      for (const o of fresh) met.add(o!);
+      if (fresh.length) { news++; longest = Math.max(longest, quiet); quiet = 0; } else quiet += 0.5;
+      assert.equal(events.news, '', 'nobody tells you');
       if (env.squall) seen.add('squall');
       for (const f of events.finds) if (!seen.has(f.kind + seed)) {
         seen.add(f.kind).add(f.kind + seed);

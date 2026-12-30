@@ -30,7 +30,7 @@ export const newWater = (): Water => ({ y: 0, gx: 0, gz: 0, vx: 0, vy: 0, vz: 0,
 /** What the sea needs to know about the land. */
 export type Seabed = {
   ground(x: number, z: number): number; // height, negative under water
-  shelter(x: number, z: number): number; // 0..1, how much of the open-sea waves get here
+  shelter(x: number, z: number, swell?: number): number; // 0..1, how much of the open-sea waves get here
   rocky(x: number, z: number): boolean; // or sand, which is kinder to a hull
   /** Tidal stream at a place, for a stream of 1 in open water. */
   stream(x: number, z: number, out: { x: number; z: number }): { x: number; z: number };
@@ -44,6 +44,7 @@ export class Env {
   windFrom = 0; // radians, compass
   gust = 0.25; // gusts and lulls as a fraction of the base wind
   fetchKm = 40; // open water upwind: more fetch, bigger and longer waves
+  swell = 0; // 0..1, how much of the sea comes in from the ocean, so that islands can stop it
 
   squall: Squall | null = null;
   tideKn = 0; // stream in open water, + on the flood
@@ -129,7 +130,7 @@ export class Env {
 
   /** Sea surface at a world position: height, slope, water velocity, and how hard it is breaking (0..1). */
   water(x: number, z: number, out: Water): Water {
-    const sh = this.seabed ? this.seabed.shelter(x, z) : 1;
+    const sh = this.seabed ? this.seabed.shelter(x, z, this.swell) : 1;
     const q = this.chop * sh;
     let x0 = x;
     let z0 = z;
