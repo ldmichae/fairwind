@@ -51,6 +51,9 @@ export class Env {
   cx = 0; // the stream where the boat is, m/s over the ground
   cz = 0;
   dark = 0; // 0 day, 1 night
+  sun = { x: 0.62, y: 0.65, z: 0.44 }; // which way to look for it
+  moon = { x: 0, y: -1, z: 0 };
+  moonlit = 0; // 0 no moon, 1 a full moon high up
   murk = 0; // 0 clear, 1 thick fog
 
   seabed?: Seabed;

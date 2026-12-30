@@ -26,16 +26,35 @@ export function dice(seed: number) {
 const fade = (from: number, to: number, x: number) => Math.min(1, Math.max(0, (x - from) / (to - from)));
 
 export const SUNRISE = 6, SUNSET = 20;
-/** 0 by day, 1 by night, with an hour of twilight either side of sunrise and sunset. */
-export function darkness(clock: number) {
-  const h = (clock % DAY) / HOUR;
-  return 1 - Math.min(fade(SUNRISE - 1, SUNRISE + 1, h), 1 - fade(SUNSET - 1, SUNSET + 1, h));
+const LATITUDE = 50 * DEG;
+/** Which way to look for something in the sky: x east, y up, z south. `turned` is how far it is past due south. */
+function aloft(turned: number, declination: number) {
+  const c = Math.cos(declination), s = Math.sin(declination), up = Math.sin(LATITUDE), out = Math.cos(LATITUDE);
+  return { x: -c * Math.sin(turned), y: up * s + out * c * Math.cos(turned), z: up * c * Math.cos(turned) - out * s };
 }
+const sunTurn = (clock: number) => (2 * Math.PI * (clock / HOUR - (SUNRISE + SUNSET) / 2)) / 24;
+// The time of year that gives a day this long at this latitude.
+const SEASON = Math.atan(-Math.cos(((SUNSET - SUNRISE) / 24) * Math.PI) / Math.tan(LATITUDE)), TILT = 23.4 * DEG;
+/** East at sunrise, highest due south at 13:00, west at sunset. */
+export const sunAt = (clock: number) => aloft(sunTurn(clock), SEASON);
+/** 0 by day, 1 by night, by how far the sun is under the horizon. */
+export const darkness = (clock: number) => 1 - fade(-10, 3, Math.asin(sunAt(clock).y) / DEG);
 
 const TIDE = { kn: 1.3, period: 12.4 * HOUR };
 const phase = (seed: number) => dice(seed * 31 + 5)() * 2 * Math.PI;
 /** Stream in open water, knots, + on the flood, which runs east. */
 export const tideAt = (seed: number, clock: number) => TIDE.kn * Math.cos((2 * Math.PI * clock) / TIDE.period + phase(seed));
+/** The moon goes round with the tide, two tides to a lap, so it falls behind the sun and runs through its phases in 31 days. */
+export function moonAt(seed: number, clock: number) {
+  const turned = (2 * Math.PI * clock) / (2 * TIDE.period) + phase(seed) / 2 + (seed % 2) * Math.PI;
+  const along = Math.asin(Math.sin(SEASON) / Math.sin(TILT)) + sunTurn(clock) - turned; // round the sky from the spring equinox
+  return aloft(turned, Math.asin(Math.sin(TILT) * Math.sin(along)));
+}
+/** Moonlight, 0..1, by how high the moon is and how much of its face is lit. */
+export function moonlight(seed: number, clock: number) {
+  const s = sunAt(clock), m = moonAt(seed, clock), face = (1 - s.x * m.x - s.y * m.y - s.z * m.z) / 2;
+  return face ** 1.5 * fade(-0.02, 0.3, m.y);
+}
 /** When it next turns. */
 export function turnOf(seed: number, clock: number) {
   const half = TIDE.period / 2, first = (((Math.PI / 2 - phase(seed)) / Math.PI) * TIDE.period) / 2;
@@ -109,6 +128,9 @@ export function weatherFrom(seed: number, clock: number): Weather {
       env.swell = swellAt(w.from);
       env.fetchKm = fetchFor(w.kn, w.from);
       env.dark = darkness(clock + t);
+      env.sun = sunAt(clock + t);
+      env.moon = moonAt(seed, clock + t);
+      env.moonlit = moonlight(seed, clock + t);
       env.murk = murkAt(seed, clock + t);
       env.tideKn = tideAt(seed, clock + t);
     },

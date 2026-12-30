@@ -8,7 +8,6 @@ import { HEIGHT, MARKS, PORTS, WORLD, seabed } from './world.ts';
 THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace('- fogDensity * fogDensity * vFogDepth * vFogDepth', '- fogDensity * vFogDepth');
 export const fog = new THREE.FogExp2(0, HAZE.fair);
 const FAIR = new THREE.Color().setRGB(0.55, 0.67, 0.72), FOUL = new THREE.Color().setRGB(0.34, 0.4, 0.42), MURK = new THREE.Color().setRGB(0.6, 0.65, 0.67);
-const DAY = new THREE.Color(1, 1, 1), NIGHT = new THREE.Color().setRGB(0.045, 0.06, 0.1); // the same as in the sky shader
 
 function terrain() {
   const { x0, z0, cell, nx, nz } = WORLD;
@@ -85,7 +84,6 @@ function harbours(group: THREE.Group, towers: THREE.Vector3[]) {
 export class Land {
   group = new THREE.Group();
   towers: THREE.Vector3[] = []; // lighthouse lamps, in the order of PORTS
-  light = new THREE.Color(); // tint of everything by the hour
   private buoys: THREE.Mesh[];
   private w = newWater();
   private up = new THREE.Vector3(0, 1, 0);
@@ -104,14 +102,13 @@ export class Land {
     this.group.add(...this.buoys);
   }
 
-  update(env: Env, storm: number, haze: number) {
+  update(env: Env, storm: number, haze: number, tint: THREE.Color) {
     for (const b of this.buoys) {
       const w = env.water(b.position.x, b.position.z, this.w);
       b.position.y = w.y + 0.6;
       b.quaternion.setFromUnitVectors(this.up, this.n.set(-w.gx, 1, -w.gz).normalize());
     }
-    this.light.lerpColors(DAY, NIGHT, env.dark);
-    fog.color.lerpColors(FAIR, FOUL, storm).lerp(MURK, env.murk).multiply(this.light);
+    fog.color.lerpColors(FAIR, FOUL, storm).lerp(MURK, env.murk).multiply(tint);
     fog.density = haze;
   }
 }

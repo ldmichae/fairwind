@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { DAY, HOUR, SUNRISE, SUNSET, type Weather, dayOf, dice, fogOn, hhmm, seaFor, stormOn, tideAt, turnOf } from './almanac.ts';
+import { DAY, HOUR, SUNRISE, SUNSET, type Weather, dayOf, dice, fogOn, hhmm, seaFor, stormOn, sunAt, moonlight, tideAt, turnOf } from './almanac.ts';
 import { EXCESS, PARTS, PLANS, SAVINGS, RANKS, TOW, board, dues, giveUp, load, newCareer, price, quote, rank, repair, save, settle, untilMorning, wait } from './career.ts';
 import { Chart } from './chart.ts';
 import { Events } from './events.ts';
 import { type Contract, Job, depart, legMiles, steady } from './job.ts';
 import { Land, fog } from './land.ts';
 import { BoatModel } from './model.ts';
-import { Ocean, SUN, Wake } from './ocean.ts';
+import { Ocean, Wake } from './ocean.ts';
 import { Boat, DEG, DT, type Design, Env, KN, LIMITS, MAX_RUDDER, PART_LABEL, type PartName, type Spec, build, compass, helm, newWater, reefName, wrap } from './sim.ts';
 import { Sights } from './sights.ts';
 import { Sound } from './sound.ts';
@@ -46,10 +46,10 @@ const sights = new Sights(land.towers);
 const sound = new Sound();
 const chart = new Chart(document.querySelector('#chart canvas')!);
 scene.fog = fog;
-const sun = new THREE.DirectionalLight(0xfff0d8, 2.6);
-sun.position.copy(SUN);
+const sun = new THREE.DirectionalLight(), moon = new THREE.DirectionalLight(0xb9cdf0);
+const NOON = new THREE.Color(0xfff0d8), SUNDOWN = new THREE.Color(0xff8a3c);
 const hemi = new THREE.HemisphereLight(0xc4dbe6, 0x2c4a52, 1.6);
-scene.add(land.group, sights.group, ocean.group, wake.mesh, model.group, sun, hemi);
+scene.add(land.group, sights.group, ocean.group, wake.mesh, model.group, sun, moon, hemi);
 
 const resize = () => {
   renderer.setSize(innerWidth, innerHeight);
@@ -97,7 +97,9 @@ function begin(c: Contract, weather: Weather) {
 function fairSky() {
   env.squall = null;
   env.swell = 0;
-  env.dark = env.murk = env.tideKn = 0;
+  env.dark = env.murk = env.tideKn = env.moonlit = 0;
+  env.sun = sunAt(10 * HOUR);
+  env.moon = { x: 0, y: -1, z: 0 };
 }
 function launch() {
   boat = new Boat(undefined, design);
@@ -277,7 +279,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => renderer.domElement.s
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (!e.buttons) return;
   yaw -= e.movementX * 0.005;
-  pitch = clamp(pitch + e.movementY * 0.004, 0.03, 1.4);
+  pitch = clamp(pitch + e.movementY * 0.004, view === 1 ? -1.6 : 0.03, 1.4); // from the cockpit you can look up
 });
 renderer.domElement.addEventListener('wheel', (e) => { zoom = clamp(zoom * Math.exp(e.deltaY * 0.001), 9, 90); }, { passive: true });
 
@@ -395,6 +397,9 @@ const when = (t: number) => `${hhmm(t)}${['', ' tomorrow'][dayOf(t) - dayOf(care
 function outlook() {
   const { seed, clock: now } = career, h = (now % DAY) / HOUR, words = [];
   words.push(h >= SUNRISE && h < SUNSET ? `Sunset is at ${hhmm(SUNSET * HOUR)}.` : `It is dark until sunrise at ${hhmm(SUNRISE * HOUR)}.`);
+  // How dark the coming night will be, or what is left of this one
+  const midnight = (dayOf(now) - (h < SUNRISE ? 1 : 0)) * DAY, light = [-3, -1, 1, 3, 5].reduce((sum, i) => sum + moonlight(seed, midnight + i * HOUR) / 5, 0);
+  words.push(light < 0.06 ? 'No moon to speak of tonight, so it will be very dark.' : light < 0.25 ? 'A little moonlight tonight.' : 'Good moonlight tonight.');
   for (const day of [dayOf(now), dayOf(now) + 1]) {
     const f = fogOn(seed, day), noon = (day - 1) * DAY + 12 * HOUR;
     if (stormOn(seed, day) && now < noon + 12 * HOUR) words.unshift(`Storm warning: south-westerly 40 knots and more, with seas over 4 metres, ${now < noon ? `building to its worst around ${when(noon)}` : 'blowing now'} and easing by midnight. Most boats stay in port.`);
@@ -550,7 +555,7 @@ function placeCamera(dt: number) {
     look.set(eye.x + 20 * Math.sin(a), eye.y - 20 * (pitch - 0.28) - 1, eye.z - 20 * Math.cos(a));
   } else {
     camera.up.copy(up);
-    const a = (view === 2 ? 0 : camYaw) + (view === 2 ? 0 : yaw), p = view === 2 ? 1.5 : pitch, d = (view === 2 ? zoom * 3 : zoom) * Math.max(1, design.long);
+    const a = (view === 2 ? 0 : camYaw) + (view === 2 ? 0 : yaw), p = view === 2 ? 1.5 : Math.max(0.03, pitch), d = (view === 2 ? zoom * 3 : zoom) * Math.max(1, design.long);
     look.copy(boat.pos).y = Math.max(boat.pos.y, -3); // watch from the surface as it goes down
     look.y += view === 2 ? 0 : 3.2;
     eye.set(look.x - Math.sin(a) * Math.cos(p) * d, look.y + Math.sin(p) * d, look.z + Math.cos(a) * Math.cos(p) * d);
@@ -586,15 +591,20 @@ renderer.setAnimationLoop((now) => {
     job?.update(DT, boat, env);
   }
   ocean.update(env, boat.pos.x, boat.pos.z, time);
-  sun.intensity = (2.6 - 1.9 * ocean.storm.value) * (1 - 0.9 * env.murk) * (1 - 0.93 * env.dark);
-  hemi.intensity = (1.6 - 0.5 * ocean.storm.value) * (1 - 0.88 * env.dark);
+  sun.position.copy(env.sun as THREE.Vector3);
+  moon.position.copy(env.moon as THREE.Vector3);
+  const clear = (1 - 0.73 * ocean.storm.value) * (1 - 0.9 * env.murk);
+  sun.color.lerpColors(SUNDOWN, NOON, THREE.MathUtils.smoothstep(env.sun.y, 0, 0.4));
+  sun.intensity = 2.6 * clear * THREE.MathUtils.smoothstep(env.sun.y, -0.04, 0.2);
+  moon.intensity = 0.35 * clear * env.moonlit * env.dark;
+  hemi.intensity = (1.6 - 0.5 * ocean.storm.value) * (1 - (0.96 - 0.1 * env.moonlit) * env.dark);
   model.update(boat, time);
   boat.arm(-4.6 * design.long, 0, 0, eye).add(boat.pos);
   wake.update(env, eye.x, eye.z, boat.r, boat.speed, time);
-  land.update(env, ocean.storm.value, ocean.haze.value);
-  (wake.mesh.material as THREE.MeshBasicMaterial).color.copy(land.light);
+  land.update(env, ocean.storm.value, ocean.haze.value, ocean.tint);
+  (wake.mesh.material as THREE.MeshBasicMaterial).color.copy(ocean.tint);
   placeCamera(dt);
-  sights.update(env, boat, job?.events?.finds ?? [], job?.events?.traffic.ships ?? [], ocean.storm.value, ocean.haze.value, time, camera.position, land.light);
+  sights.update(env, boat, job?.events?.finds ?? [], job?.events?.traffic.ships ?? [], ocean.storm.value, ocean.haze.value, time, camera.position, ocean.tint);
   sound.update(dt, boat, env, paused || document.hidden);
   condition(dt);
   instruments();

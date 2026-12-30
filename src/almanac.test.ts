@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DAY, HOUR, seaFor, stormOn, darkness, dayOf, fogOn, hhmm, murkAt, tideAt, turnOf, weatherFrom, windAt } from './almanac.ts';
+import { DAY, HOUR, seaFor, stormOn, sunAt, moonAt, moonlight, darkness, dayOf, fogOn, hhmm, murkAt, tideAt, turnOf, weatherFrom, windAt } from './almanac.ts';
 import { newCareer, parse, untilMorning, wait } from './career.ts';
 import { DEG, Env, newWater, wrap } from './sim.ts';
 import { seabed } from './world.ts';
@@ -8,7 +8,26 @@ import { seabed } from './world.ts';
 test('the clock reads right', () => {
   assert.deepEqual([hhmm(0), hhmm(7 * HOUR), hhmm(DAY - 1), hhmm(DAY + 13.5 * HOUR)], ['00:00', '07:00', '23:59', '13:30']);
   assert.deepEqual([dayOf(0), dayOf(DAY - 1), dayOf(DAY)], [1, 1, 2]);
-  assert.deepEqual([0, 5, 6, 7, 12, 19, 20, 21].map((h) => darkness(h * HOUR)), [1, 1, 0.5, 0, 0, 0, 0.5, 1]);
+  assert.deepEqual([0, 4, 7, 12, 19, 22].map((h) => darkness(h * HOUR)), [1, 1, 0, 0, 0, 1]);
+  assert.ok(darkness(20 * HOUR) > 0.1 && darkness(20 * HOUR) < 0.4, 'still light as the sun goes down');
+});
+
+test('the sun rises in the east, is highest due south at 13:00 and sets in the west', () => {
+  const [rise, noon, set, night] = [6, 13, 20, 1].map((h) => sunAt(h * HOUR));
+  assert.ok(Math.abs(rise.y) < 1e-9 && Math.abs(set.y) < 1e-9 && rise.x > 0.9 && set.x < -0.9);
+  assert.ok(Math.abs(noon.x) < 1e-9 && noon.z > 0 && noon.y > 0.75 && night.y < -0.4);
+  for (let h = 0; h < 24; h++) assert.ok(sunAt(h * HOUR).y <= noon.y + 1e-9);
+});
+
+test('the moon runs through its phases, and a full one is up all night', () => {
+  for (let seed = 1; seed < 9; seed++) {
+    const nights: number[] = [];
+    for (let day = 1; day <= 31; day++) nights.push([-3, 0, 3].reduce((s, h) => s + moonlight(seed, day * DAY + h * HOUR) / 3, 0));
+    assert.ok(Math.max(...nights) > 0.5 && Math.min(...nights) < 0.02 && nights.filter((n) => n < 0.06).length > 5, nights.map((n) => n.toFixed(2)).join());
+    const full = (nights.indexOf(Math.max(...nights)) + 1) * DAY + HOUR, m = moonAt(seed, full), s = sunAt(full);
+    assert.ok(m.y > 0.2 && m.z > 0 && m.x * s.x + m.y * s.y + m.z * s.z < -0.9, 'opposite the sun');
+    for (let t = 0; t < 2 * DAY; t += 60) { const p = moonAt(seed, t), q = moonAt(seed, t + 60); assert.ok(Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) < 0.15); }
+  }
 });
 
 test('wind, light and tide run on without a jump, whenever you leave', () => {

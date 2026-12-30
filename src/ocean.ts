@@ -4,7 +4,10 @@ import { LEE, SEA_MAP, WORLD } from './world.ts';
 import { Env, N_GUSTS, N_WAVES, newWater } from './sim.ts';
 
 export const HAZE = { fair: 0.00022, foul: 0.0011 }; // per metre
-export const SUN = new THREE.Vector3(-0.55, 0.42, -0.6).normalize();
+/** The colour of the night: hardly anything without a moon. Everything else is tinted to match. */
+const STARLIT = new THREE.Color().setRGB(0.007, 0.01, 0.02), MOONLIT = new THREE.Color().setRGB(0.055, 0.072, 0.115);
+/** 1 as the sun touches the horizon, 0 when it is well up or well down. */
+const dusk = (y: number) => THREE.MathUtils.smoothstep(y, -0.2, 0) * (1 - THREE.MathUtils.smoothstep(y, 0.04, 0.4));
 
 const seaMap = new THREE.DataTexture(SEA_MAP, WORLD.nx, WORLD.nz, THREE.RGBAFormat);
 seaMap.minFilter = seaMap.magFilter = THREE.LinearFilter;
@@ -15,16 +18,35 @@ const SEA_MAP_GLSL = /* glsl */ `
   vec2 seaAt(vec2 p) { vec3 s = texture2D(seaMap, ((p + centre - vec2(${WORLD.x0}., ${WORLD.z0}.)) / ${WORLD.cell}. + .5) / vec2(${WORLD.nx}., ${WORLD.nz}.)).xyz; return vec2(s.x * (1. - lee * s.z), s.y); }`;
 
 const SKY = /* glsl */ `
-  uniform vec3 sun; uniform float storm, dark, murk;
-  vec3 sky(vec3 d) {
+  uniform vec3 sun, moon, night; uniform float storm, dark, murk, dusk;
+  vec3 sunlight() { return mix(vec3(1., .42, .13), vec3(1., .90, .72), smoothstep(0., .4, sun.y)); }
+  float clear() { return (1. - storm * .85) * (1. - murk * .95); }
+  vec3 air(vec3 d) {
     float h = max(d.y, 0.0);
     vec3 fair = mix(vec3(.62, .73, .76), vec3(.12, .29, .47), pow(h, .5));
     vec3 foul = mix(vec3(.36, .42, .44), vec3(.13, .17, .20), pow(h, .6));
     vec3 c = mix(fair, foul, storm);
     float s = max(dot(d, sun), 0.0);
-    c = mix(c, vec3(.60, .65, .67), murk * exp(-h * 3.)) * mix(vec3(1.), vec3(.045, .06, .10), dark);
-    vec3 disc = mix(vec3(1., .86, .62), vec3(.09, .11, .14), dark); // by night the same light is the moon
-    return c + (1.0 - storm * .85) * (1. - murk * .95) * disc * (pow(s, 900.) * 6. + pow(s, 12.) * .22);
+    c = mix(c, vec3(.60, .65, .67), murk * exp(-h * 3.)) * mix(vec3(1.), night, dark);
+    // Sunrise and sunset: red low down on the sun's side, fading to rose above and behind
+    float facing = dot(normalize(d.xz + 1e-5), normalize(sun.xz + 1e-5)) * .5 + .5;
+    vec3 warm = mix(vec3(1., .43, .15), vec3(.72, .40, .46), smoothstep(.02, .4, h + .25 * (1. - facing)));
+    c = mix(c, warm * mix(1., .25, dark), dusk * clear() * exp(-h * 3.2) * (.22 + .73 * facing * facing));
+    float m = max(dot(d, moon), 0.0);
+    return c + clear() * (sunlight() * pow(s, 12.) * .22 * smoothstep(-.12, .05, sun.y) + night * pow(m, 60.) * 1.6 * dark);
+  }
+  /** The air with the sun and moon in it. */
+  vec3 sky(vec3 d) {
+    float s = max(dot(d, sun), 0.0), high = smoothstep(0., .4, sun.y);
+    vec3 c = air(d) + clear() * sunlight() * smoothstep(-.06, 0., sun.y) * (pow(s, 900.) * mix(.7, 6., high) + smoothstep(.99985, .99992, s) * 1.5);
+    // The moon is a ball lit by the sun, so its phase takes care of itself.
+    vec3 q = (d - moon * dot(d, moon)) / .019;
+    float r2 = dot(q, q);
+    if (r2 < 1. && dot(d, moon) > 0.) {
+      float lit = smoothstep(-.04, .16, dot(q - moon * sqrt(1. - r2), sun));
+      c += clear() * lit * smoothstep(1., .85, r2) * mix(vec3(.16), vec3(.92, .90, .80), dark);
+    }
+    return c;
   }`;
 
 export class Ocean {
@@ -32,13 +54,17 @@ export class Ocean {
   storm = { value: 0 };
   haze = { value: HAZE.fair }; // per metre, everything counted
   private dark = { value: 0 };
+  private dusk = { value: 0 };
+  private sun = { value: new THREE.Vector3() };
+  private moon = { value: new THREE.Vector3() };
+  private night = { value: new THREE.Color() };
   private murk = { value: 0 };
   private waves = Array.from({ length: N_WAVES }, () => new THREE.Vector4());
   private gusts = Array.from({ length: N_GUSTS }, () => new THREE.Vector3());
   private u = {
     waves: { value: this.waves }, gusts: { value: this.gusts }, chop: { value: 1 }, gust: { value: 0 },
     origin: { value: new THREE.Vector2() }, time: { value: 0 }, wind: { value: 0 },
-    sun: { value: SUN }, storm: this.storm, dark: this.dark, murk: this.murk, haze: this.haze, squall: { value: new THREE.Vector4(0, 0, 1, 0) }, seaMap: { value: seaMap }, centre: { value: new THREE.Vector2() }, lee: { value: 0 },
+    sun: this.sun, moon: this.moon, night: this.night, dusk: this.dusk, storm: this.storm, dark: this.dark, murk: this.murk, haze: this.haze, squall: { value: new THREE.Vector4(0, 0, 1, 0) }, seaMap: { value: seaMap }, centre: { value: new THREE.Vector2() }, lee: { value: 0 },
   };
   private sea: THREE.Mesh;
 
@@ -111,7 +137,7 @@ export class Ocean {
           vec3 body = mix(deep, lit, clamp(world.y * .18 + steep * .7, 0., .8));
           body = mix(body, mix(vec3(.05, .33, .32), vec3(.10, .20, .19), storm), smoothstep(7., 1., depth) * .8); // shoals show pale
           body *= (1. - clamp(g, -.5, .5) * .9) * (1. - .45 * rain * step(.1, squall.w));
-          body *= mix(vec3(1.), vec3(.07, .09, .13), dark);
+          body *= mix(vec3(1.), night * 1.4, dark);
           vec3 c = mix(body, sky(normalize(refl)), fres * (1. - clamp(g, 0., .5) * .5));
 
           float foam = smoothstep(.17, .40, steep) * smoothstep(8., 18., local);
@@ -119,21 +145,21 @@ export class Ocean {
           // Surf wherever the bottom comes close to the surface
           float surf = smoothstep(2.6, .2, depth + .5 * sin(depth * 5. - time * 1.4)) * smoothstep(.3, .75, noise(q * .8 + time * .3) * .6 + noise(q * 3.1) * .4 + wind * .006);
           foam = max(foam, surf);
-          c = mix(c, vec3(.80, .85, .85) * (1. - storm * .35) * mix(vec3(1.), vec3(.12, .14, .18), dark), foam * .9);
+          c = mix(c, vec3(.80, .85, .85) * (1. - storm * .35) * mix(vec3(1.), night * 2.2, dark), foam * .9);
 
-          vec3 hz = sky(normalize(vec3(-v.x, .015, -v.z)));
+          vec3 hz = air(normalize(vec3(-v.x, .015, -v.z)));
           c = mix(c, hz, 1. - exp(-dist * haze));
           gl_FragColor = vec4(c, 1.);
           #include <colorspace_fragment>
         }`,
     }));
     const dome = new THREE.Mesh(new THREE.SphereGeometry(5000, 32, 24), new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, uniforms: { sun: this.u.sun, storm: this.storm, dark: this.dark, murk: this.murk },
+      side: THREE.BackSide, depthWrite: false, uniforms: { sun: this.sun, moon: this.moon, night: this.night, dusk: this.dusk, storm: this.storm, dark: this.dark, murk: this.murk },
       vertexShader: `varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
       fragmentShader: `varying vec3 d; ${SKY}
         float star(vec3 p) { vec3 i = floor(p), q = fract(i * .1031); q += dot(q, q.yzx + 33.33); return step(.9975, fract((q.x + q.y) * q.z)) * smoothstep(.45, .1, length(fract(p) - .5)); }
         void main() { vec3 n = normalize(d);
-        gl_FragColor = vec4(sky(n) + star(n * 130.) * dark * (1. - murk) * (1. - storm) * smoothstep(.02, .25, n.y) * .7, 1.);
+        gl_FragColor = vec4(sky(n) + star(n * 130.) * dark * step(dot(n, moon), .9998) * (1. - murk) * (1. - storm) * smoothstep(.02, .25, n.y) * .7, 1.);
         #include <colorspace_fragment>
       }`,
     }));
@@ -141,8 +167,14 @@ export class Ocean {
     this.group.add(dome, this.sea);
   }
 
+  /** What daylight, dusk or night does to the colour of things. */
+  tint = new THREE.Color();
+
   update(env: Env, x: number, z: number, time: number) {
     this.group.position.set(x, 0, z);
+    this.sun.value.copy(env.sun as THREE.Vector3);
+    this.moon.value.copy(env.moon as THREE.Vector3);
+    this.dusk.value = dusk(env.sun.y);
     // Phases relative to the boat keep the shader accurate far from the world origin.
     for (let i = 0; i < N_WAVES; i++)
       this.waves[i].set(env.kx[i], env.kz[i], env.a[i], (env.phase[i] - env.kx[i] * x - env.kz[i] * z) % (2 * Math.PI));
@@ -159,6 +191,8 @@ export class Ocean {
     this.storm.value = Math.max(THREE.MathUtils.smoothstep(env.seaKn, 14, 38), 0.8 * rain);
     this.dark.value = env.dark;
     this.murk.value = env.murk;
+    this.night.value.lerpColors(STARLIT, MOONLIT, env.moonlit * (1 - 0.8 * this.storm.value) * (1 - 0.5 * env.murk));
+    this.tint.setRGB(1, 1 - 0.22 * this.dusk.value, 1 - 0.4 * this.dusk.value).lerp(this.night.value, env.dark);
     this.haze.value = HAZE.fair + (HAZE.foul - HAZE.fair) * this.storm.value + 0.009 * env.murk + 0.002 * rain;
     if (q) this.u.squall.value.set(q.x - x, q.z - z, q.r, q.kn);
     else this.u.squall.value.w = 0;

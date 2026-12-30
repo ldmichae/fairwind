@@ -48,6 +48,6 @@ Carry cargo and passengers between ports under sail. The sea and the wind are si
 - **Reputation** opens better-paid work and falls faster than it rises.
 - **The ocean lies to the south-west.** Wind from there raises seas about twice as high as from anywhere else, and the islands shelter the water to their north-east. The forecast gives the wave height, and rough trips pay more. About one day in ten brings a storm, with seas of 5 to 6 m: well paid, forecast a day ahead, and usually worth waiting out. A deep, heavily ballasted boat is more likely to survive one, because it stays upright and its planking is thicker.
 - **Tide** is a stream only, with no rise and fall. It bends round the islands and turns about every 15 minutes of play, which is a real tide's six hours by the clock.
-- **One clock.** An hour passes every 2.5 minutes of play, and time carries on from one trip to the next. The sun is up from 6 to 20. Some mornings are foggy, never the first. Deadlines are quoted in minutes of play as well as by the clock.
+- **One clock.** An hour passes every 2.5 minutes of play, and time carries on from one trip to the next. The sun is up from 6 to 20 and highest at 13, due south. The moon keeps step with the tide and runs through its phases in 31 days, and a night without it is much darker. Some mornings are foggy, never the first. Deadlines are quoted in minutes of play as well as by the clock.
 
 Not planned: multiplayer, more boats, crew, walking on deck, manual docking.
