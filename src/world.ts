@@ -168,6 +168,17 @@ export const seabed: Seabed = {
   },
 };
 
+const SIGHT = 1.5 * 1852; // m, as far as you can make out a harbour well enough to chart it
+/** Whether the lighthouse at `b` shows over the land from just off the berth at `a`, on a clear day. */
+export function inSight(a: Port, b: Port) {
+  const x = a.x + a.ux * 300, z = a.z + a.uz * 300, dx = b.x - x, dz = b.z - z, d = Math.hypot(dx, dz);
+  if (d > SIGHT) return false;
+  for (let s = 20; s < d - 150; s += 20) if (seabed.ground(x + (dx * s) / d, z + (dz * s) / d) > 3 + (27 * s) / d) return false; // from your eye up to the lamp
+  return true;
+}
+/** How far to each side of the line between two ports you know the chart is drawn, m. Enough to go round what lies in the way. */
+export const SURVEYED = 1200;
+
 export type Mark = { x: number; z: number; kind: 'red' | 'green' | 'danger' | 'berth' };
 export const MARKS: Mark[] = REEFS.flatMap((f) => f.buoys.map(([x, z]) => ({ x: f.x + x, z: f.z + z, kind: 'danger' as const })));
 for (const p of PORTS) {

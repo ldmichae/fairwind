@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DAY, HOUR, SUNRISE, SUNSET, type Weather, dayOf, dice, fogOn, hhmm, seaFor, stormOn, sunAt, moonlight, tideAt, turnOf } from './almanac.ts';
-import { EXCESS, GRIEF, HAND, PARTS, PLANS, SAVINGS, RANKS, TOW, WAGE, board, bunks, dues, giveUp, load, newCareer, price, quote, rank, repair, save, settle, untilMorning, wages, wait } from './career.ts';
+import { CHART, EXCESS, GRIEF, HAND, PARTS, PLANS, SAVINGS, RANKS, TOW, WAGE, board, bunks, buyChart, chartFor, dues, giveUp, load, newCareer, price, quote, rank, repair, save, settle, untilMorning, wages, wait } from './career.ts';
 import { Chart } from './chart.ts';
 import { jobOf } from './crew.ts';
 import { Events } from './events.ts';
@@ -138,6 +138,7 @@ $('free').addEventListener('click', () => {
 $('wait').addEventListener('click', () => { wait(career, HOUR); enterPort(); });
 $('sleep').addEventListener('click', () => { wait(career, untilMorning(career)); enterPort(); });
 for (const [id, more] of [['hire', 1], ['dismiss', -1]] as const) $(id).addEventListener('click', () => { career.crew += more; enterPort(); });
+$('buy-chart').addEventListener('click', () => { buyChart(career); enterPort(); $('port').focus(); });
 $('anew').addEventListener('click', () => { brief.close(); draw(); });
 
 // --- Designing a boat ---
@@ -416,6 +417,15 @@ function showPort() {
     when.scope = 'row';
     return el('tr', '', when, el('td', `${Math.round(f.kn - f.sure)} to ${Math.round(f.kn + f.sure)} kn`), el('td', compass(f.from)), el('td', `${seaFor(f.kn, f.from).toFixed(1)} m`));
   }));
+  const held = [...career.known, ...career.bought], list = (ports: number[]) => new Intl.ListFormat('en').format(ports.map((i) => PORTS[i].name));
+  const waiting = career.bought.length ? ` Work to ${list(career.bought)} comes tomorrow, or after your next trip.` : '';
+  $('charts').textContent = held.length < PORTS.length
+    ? `You have charts of ${list(held)}, and get work only between ports you have charts of.${waiting} Any port in view when you tie up is added free.`
+    : `You have charts of every port.${waiting}`;
+  const sale = chartFor(career), buy = $('buy-chart') as HTMLButtonElement;
+  buy.hidden = !sale.length;
+  buy.disabled = career.money < CHART;
+  buy.textContent = `Buy a chart of ${list(sale)}, ${crowns(CHART)}`;
   const room = bunks(career.boat);
   $('hands').textContent = `${career.crew ? `${career.crew} deckhand${career.crew > 1 ? 's' : ''}` : 'Nobody but you'}, with bunks for ${room}. Each earns ${WAGE} crowns a minute at sea, however the trip ends, and nothing in port.`;
   ($('hire') as HTMLButtonElement).disabled = career.crew >= room;
@@ -694,7 +704,7 @@ renderer.setAnimationLoop((now) => {
   condition(dt);
   instruments();
   contract();
-  chart.draw(boat, env, job?.c.from ?? PORTS[career.port], job?.c.to, $('chart').classList.contains('big'), career.gps);
+  chart.draw(boat, env, job?.c.from ?? PORTS[career.port], job?.c.to, $('chart').classList.contains('big'), career.gps, [...career.known, ...career.bought]);
   if ((boat.sunk || (job && job.status !== 'sailing')) && !lost.open && !brief.open) showEnd();
   renderer.render(scene, camera);
 });

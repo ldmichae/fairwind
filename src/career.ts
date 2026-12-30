@@ -2,7 +2,7 @@
 import { DAY, HOUR, MORNING, type Weather, darkness, dice, murkAt, seaFor, weatherFrom } from './almanac.ts';
 import { type Contract, type Job, legMiles } from './job.ts';
 import { type Boat, LIMITS, PART_LABEL, type PartName, STOCK, type Spec } from './sim.ts';
-import { PORTS } from './world.ts';
+import { PORTS, inSight } from './world.ts';
 
 export const PARTS = Object.keys(PART_LABEL) as PartName[];
 /** Crowns to bring a part from nothing to new, before the surcharge for broken gear. */
@@ -15,6 +15,7 @@ export const TOW = 80;
 export const DUES = 1; // an hour in harbour
 export const WAGE = 2; // for each deckhand, a minute of play at sea
 export const HAND = 80; // kg
+export const CHART = 150; // for a chart, which covers a few ports
 export const GRIEF = { pay: 150, rep: 12 }; // for each deckhand lost: what the family gets, and what it does to your name
 /** Bunks for deckhands. */
 export const bunks = (b: Spec) => (b.length < 8 ? 1 : b.length < 12 ? 2 : 3);
@@ -25,6 +26,8 @@ export type Career = { version: 1; seed: number;
   trips: number;
   money: number; port: number; parts: Record<PartName, number>; boat: Spec; rep: number;
   crew: number; // deckhands, besides you
+  known: number[]; // ports you have charts of, which are the only ones you get work to
+  bought: number[]; // ports on charts bought since the contracts were drawn up, so buying one cannot reroll them
   gps: boolean; // whether the chart shows where you are. Chosen at the start and never changed
 };
 
@@ -50,8 +53,12 @@ export const PLANS: { title: string; about: string; spec: Spec }[] = [
   { title: 'Skimmer', about: 'Light and wide. Planes at 10 knots and more in a strong wind behind the beam, but not with heavy cargo. Overdo the sail and she spins out.', spec: { ...STOCK, name: 'Kingfisher', beam: 4.7, draft: 2.6, ballast: 1200, sail: 68, paint: '#c4532d', canvas: '#e9eef0' } },
 ];
 
+const sighted = (port: number) => PORTS.flatMap((p, i) => (i !== port && inSight(PORTS[port], p) ? i : []));
+/** What you start with charts of: home, the nearest port so that there is work, and whatever is in view. */
+const HOME = [...new Set([0, PORTS.reduce((a, p, i) => (i && (!a || legMiles(PORTS[0], p) < legMiles(PORTS[0], PORTS[a])) ? i : a), 0), ...sighted(0)])];
+
 export const newCareer = (seed: number, boat: Spec = STOCK, gps = false): Career => ({
-  version: 1, seed, clock: MORNING, trips: 0, money: SAVINGS - price(boat), port: 0, boat, rep: 0, crew: 0, gps,
+  version: 1, seed, clock: MORNING, trips: 0, money: SAVINGS - price(boat), port: 0, boat, rep: 0, crew: 0, known: [...HOME], bought: [], gps,
   parts: { main: 0.85, jib: 0.85, rig: 0.9, rudder: 0.9, hull: 0.96, pump: 0.8 }, // she has had previous owners
 });
 
@@ -89,7 +96,7 @@ export function board(c: Career): { weather: Weather; contracts: Contract[] } {
   const rough = 1 + Math.max(0, peak - 20) / 40 + Math.max(0, sea - 1.6) / 3;
   const blind = 1 + 0.15 * darkness(soon) + 0.2 * Math.max(murkAt(c.seed, c.clock), murkAt(c.seed, soon));
   const from = PORTS[c.port];
-  const others = PORTS.filter((p) => p !== from).sort((a, b) => legMiles(from, a) - legMiles(from, b));
+  const others = PORTS.filter((p, i) => p !== from && c.known.includes(i)).sort((a, b) => legMiles(from, a) - legMiles(from, b));
   const pick = <T>(list: readonly T[]) => list[Math.floor(rand() * list.length)];
   const minutes = (miles: number, ease: number) => tidy((16 + miles * 18) * ease, 5) * 60;
 
@@ -98,7 +105,7 @@ export function board(c: Career): { weather: Weather; contracts: Contract[] } {
     from, to: others[0], goods: 'Paving stones', kg: 1500, fragile: 0.1, passengers: false,
     pay: tidy(50 + 30 * near, 5), limit: minutes(near, 1.8),
   }];
-  const first = pick(others), second = pick(others.filter((p) => p !== first));
+  const first = pick(others), second = pick(others.filter((p) => p !== first)) ?? first; // you may know only one
   for (const [to, passengers] of [[first, false], [second, rand() < 0.6]] as const) {
     const { rate, ...load } = pick(passengers ? PEOPLE : GOODS.filter((g) => g.goods !== contracts.at(-1)!.goods));
     const miles = legMiles(from, to);
@@ -140,10 +147,27 @@ export function repair(c: Career, name: PartName) {
   c.money -= bill;
 }
 
+/** The ports on the chart for sale here: the three nearest that you have no chart of. */
+export const chartFor = (c: Career) => PORTS.map((_, i) => i).filter((i) => !c.known.includes(i) && !c.bought.includes(i))
+  .sort((a, b) => legMiles(PORTS[c.port], PORTS[a]) - legMiles(PORTS[c.port], PORTS[b])).slice(0, 3);
+/** Buy it. Work to those ports comes with the next contracts. */
+export function buyChart(c: Career) {
+  const ports = chartFor(c);
+  if (c.money < CHART || !ports.length) return;
+  c.money -= CHART;
+  c.bought.push(...ports);
+}
+/** New contracts are being drawn up: count the charts you bought, and any ports in view. */
+function survey(c: Career) {
+  c.known = [...new Set([...c.known, ...c.bought, ...sighted(c.port)])];
+  c.bought = [];
+}
+
 function dock(c: Career, job: Job, condition: (name: PartName) => number) {
   for (const name of PARTS) c.parts[name] = Math.max(PATCH[name], condition(name));
   c.trips++;
   c.clock = Math.round(c.clock + job.time) + HOUR; // an hour to tie up and unload
+  survey(c);
 }
 
 /** What the crew are owed, however the trip went. */
@@ -183,8 +207,10 @@ export const untilMorning = (c: Career) => DAY - ((c.clock - MORNING + DAY) % DA
 export const dues = (c: Career, seconds: number) => Math.min(Math.ceil(seconds / HOUR) * DUES, Math.max(0, c.money));
 /** Sit in port for the light, the wind or the tide. Free if you cannot pay. */
 export function wait(c: Career, seconds: number) {
+  const today = Math.floor(c.clock / DAY);
   c.money -= dues(c, seconds);
   c.clock += seconds;
+  if (Math.floor(c.clock / DAY) > today) survey(c);
 }
 
 const KEY = 'fairwind-career';
@@ -200,6 +226,8 @@ export function parse(text: string | null): Career | null {
     s.boat.length ??= STOCK.length;
     s.gps = s.gps === true;
     s.crew ??= 0;
+    s.known ??= PORTS.map((_, i) => i); // before charts were sold, everyone had them all
+    s.bought ??= [];
     s.rep ??= 0; // and before anyone had heard of you
     if (s.day > 0) { // from before there was a clock
       s.clock ??= (s.day - 1) * DAY + MORNING;
@@ -208,7 +236,8 @@ export function parse(text: string | null): Career | null {
     }
     const whole = [s.seed, s.clock, s.trips, s.money, s.port, s.rep, s.crew].every(Number.isInteger);
     const parts = PARTS.every((n) => Number.isFinite(s.parts?.[n]) && s.parts[n] > 0 && s.parts[n] <= 1);
-    return s.version === 1 && whole && parts && sound(s.boat) && s.crew >= 0 && s.crew <= bunks(s.boat) && s.clock >= 0 && s.trips >= 0 && s.rep >= 0 && s.rep <= 100 && s.port >= 0 && s.port < PORTS.length ? s : null;
+    const charts = [s.known, s.bought].every((l) => Array.isArray(l) && l.every((i) => Number.isInteger(i) && i >= 0 && i < PORTS.length)) && s.known.includes(s.port) && s.known.some((i: number) => i !== s.port);
+    return s.version === 1 && whole && charts && parts && sound(s.boat) && s.crew >= 0 && s.crew <= bunks(s.boat) && s.clock >= 0 && s.trips >= 0 && s.rep >= 0 && s.rep <= 100 && s.port >= 0 && s.port < PORTS.length ? s : null;
   } catch {
     return null;
   }

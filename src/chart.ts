@@ -1,6 +1,6 @@
 // The chart: land, shoals, buoys, ports, and where you are.
 import { type Boat, type Env } from './sim.ts';
-import { BANKS, HEIGHT, MARKS, PORTS, REEF, REEFS, WORLD, seabed } from './world.ts';
+import { BANKS, HEIGHT, MARKS, PORTS, REEF, REEFS, SURVEYED, WORLD, seabed } from './world.ts';
 
 // Crop the empty sea round the edges of the map.
 const VIEW = { x0: -400, z0: -4700, w: 6400 };
@@ -12,6 +12,9 @@ export class Chart {
   private g: CanvasRenderingContext2D;
   private base = document.createElement('canvas');
   private depths = document.createElement('canvas'); // the figures, too fine to read on the small chart
+
+  private cover = document.createElement('canvas'); // blank paper over the waters you have no chart of
+  private shown = '';
 
   constructor(canvas: HTMLCanvasElement) {
     this.base.width = canvas.width = W * FINE;
@@ -50,7 +53,39 @@ export class Chart {
     g.textAlign = 'center';
     for (const p of PORTS) g.fillText(p.name, Math.min(W - 52, Math.max(56, this.x(p.x))), this.y(p.z) - 14);
     g.font = '14px "Segoe UI", sans-serif';
+    for (const f of REEFS) g.fillText(f.name, this.x(f.x), this.y(f.z) - (f.buoys.length ? 38 : 10));
+    g.font = 'italic 13px "Segoe UI", sans-serif';
+    for (const b of BANKS) g.fillText(b.name, this.x(b.x), this.y(b.z) + 4);
+    this.sound();
+  }
+
+  /** Blank out everything but the water between the ports you know, for as long as there are others. */
+  private survey(known: number[]) {
+    if (this.shown === known.join()) return;
+    this.shown = known.join();
+    this.cover.width = W * FINE; // which also clears it
+    this.cover.height = H * FINE;
+    const g = this.cover.getContext('2d')!;
+    g.scale(FINE, FINE);
+    if (known.length < PORTS.length) {
+      g.fillStyle = '#ece4cf';
+      g.fillRect(0, 0, W, H);
+      g.globalCompositeOperation = 'destination-out';
+      g.lineWidth = 2 * SURVEYED * K;
+      g.lineCap = 'round';
+      g.beginPath();
+      for (const a of known) for (const b of known) if (a < b) {
+        g.moveTo(this.x(PORTS[a].x), this.y(PORTS[a].z));
+        g.lineTo(this.x(PORTS[b].x), this.y(PORTS[b].z));
+      }
+      g.stroke();
+      g.globalCompositeOperation = 'source-over';
+      g.lineCap = 'butt';
+    }
     // A rose and a scale, for working out a course and how long it will take
+    g.fillStyle = '#14242b';
+    g.font = '14px "Segoe UI", sans-serif';
+    g.textAlign = 'center';
     g.strokeStyle = '#14242b';
     g.lineWidth = 1;
     const cx = 66, cy = 590, mile = 1852 * K;
@@ -64,10 +99,6 @@ export class Chart {
     g.moveTo(16 + mile / 2, 681); g.lineTo(16 + mile / 2, 686);
     g.stroke();
     for (const [t, x, y] of [['000', 0, -43], ['090', 52, 5], ['180', 0, 53], ['270', -52, 5], ['1 mile', mile / 2 - 50, 82]] as const) g.fillText(t, cx + x, cy + y);
-    for (const f of REEFS) g.fillText(f.name, this.x(f.x), this.y(f.z) - (f.buoys.length ? 38 : 10));
-    g.font = 'italic 13px "Segoe UI", sans-serif';
-    for (const b of BANKS) g.fillText(b.name, this.x(b.x), this.y(b.z) + 4);
-    this.sound();
   }
 
   private x(x: number) { return (x - VIEW.x0) * K; }
@@ -138,16 +169,20 @@ export class Chart {
   }
 
   /** Without `gps` the chart is only paper: no boat, and nothing that gives your place away. */
-  draw(b: Boat, env: Env, from: Spot, to: Spot | undefined, big: boolean, gps: boolean) {
+  draw(b: Boat, env: Env, from: Spot, to: Spot | undefined, big: boolean, gps: boolean, known: number[]) {
     const { g } = this;
     g.drawImage(this.base, 0, 0, W, H);
     if (big) {
       g.drawImage(this.depths, 0, 0, W, H);
       if (env.tideKn) this.tide(env.tideKn);
+    }
+    this.survey(known);
+    g.drawImage(this.cover, 0, 0, W, H);
+    if (big) {
       g.fillStyle = '#14242b';
       g.font = '14px "Segoe UI", sans-serif';
       g.textAlign = 'center';
-      PORTS.forEach((p, i) => g.fillText(i ? `${i + 1} flashes` : '1 flash', Math.min(W - 36, Math.max(36, this.x(p.x))), this.y(p.z) + 25));
+      PORTS.forEach((p, i) => known.includes(i) && g.fillText(i ? `${i + 1} flashes` : '1 flash', Math.min(W - 36, Math.max(36, this.x(p.x))), this.y(p.z) + 25));
     }
     this.port(from, 'From', '#1d5f8a');
     if (to) this.port(to, 'To', '#b3431f');

@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DAY, HOUR, MORNING, hhmm } from './almanac.ts';
-import { EXCESS, PARTS, PATCH, PLANS, SAVINGS, TOW, board, giveUp, newCareer, parse, price, quote, repair, settle, wait } from './career.ts';
+import { EXCESS, PARTS, PATCH, CHART, PLANS, SAVINGS, TOW, board, buyChart, chartFor, giveUp, newCareer, parse, price, quote, repair, settle, wait } from './career.ts';
 import { Job } from './job.ts';
 import { Boat, LIMITS, STOCK } from './sim.ts';
-import { embark, skipper } from './testkit.ts';
-import { PORTS } from './world.ts';
+import { embark, route, skipper } from './testkit.ts';
+import { PORTS, SURVEYED } from './world.ts';
 
 const finished = (status: Job['status'], cargo = 1) => {
   const c = newCareer(5), { weather, contracts } = board(c), job = new Job(contracts[1], weather);
@@ -20,7 +20,7 @@ test('every port, every day, offers three sane contracts and an easy one first, 
   let shady = 0, days = 0;
   for (let port = 0; port < PORTS.length; port++)
     for (let day = 1; day < 40; day++) {
-      const all = board({ ...newCareer(day * 7), clock: morning(day) + (day % 5) * 700, port }).contracts, contracts = all.filter((k) => !k.contraband);
+      const all = board({ ...newCareer(day * 7), clock: morning(day) + (day % 5) * 700, port, known: PORTS.map((_, i) => i) }).contracts, contracts = all.filter((k) => !k.contraband);
       days++;
       shady += all.length - contracts.length;
       for (const k of all) if (k.contraband) assert.ok(k.to !== k.from && k.pay > contracts[0].pay && k.pay < 3500, JSON.stringify(k));
@@ -136,6 +136,52 @@ test('a career saved before boats could be designed still loads', () => {
 test('nonsense saves are refused', () => {
   const good = newCareer(3);
   assert.deepEqual(parse(JSON.stringify(good)), good);
-  for (const bad of [null, '', '{', 'null', '{}', JSON.stringify({ ...good, port: 9 }), JSON.stringify({ ...good, money: '1e9' }), JSON.stringify({ ...good, version: 2 }), JSON.stringify({ ...good, boat: { ...STOCK, beam: 40 } }), JSON.stringify({ ...good, boat: { ...STOCK, paint: 'red' } }), JSON.stringify({ ...good, boat: null, port: -1 }), JSON.stringify({ ...good, parts: { main: 1 } })])
+  for (const bad of [null, '', '{', 'null', '{}', JSON.stringify({ ...good, port: 9 }), JSON.stringify({ ...good, known: [0] }), JSON.stringify({ ...good, known: [0, 9] }), JSON.stringify({ ...good, bought: 2 }), JSON.stringify({ ...good, money: '1e9' }), JSON.stringify({ ...good, version: 2 }), JSON.stringify({ ...good, boat: { ...STOCK, beam: 40 } }), JSON.stringify({ ...good, boat: { ...STOCK, paint: 'red' } }), JSON.stringify({ ...good, boat: null, port: -1 }), JSON.stringify({ ...good, parts: { main: 1 } })])
     assert.equal(parse(bad), null, String(bad));
+});
+
+test('work goes only to ports you have charts of, and a new chart waits for the next contracts', () => {
+  const c = newCareer(9), named = (n: string) => PORTS.findIndex((p) => p.name === n), skar = named('Skarhaven');
+  const to = () => new Set(board(c).contracts.map((k) => PORTS.indexOf(k.to)));
+  assert.deepEqual(c.known, [0, named('St. Aldric')]);
+  for (let day = 0; day < 30; day++, wait(c, DAY)) assert.deepEqual([...to()], [named('St. Aldric')]);
+  c.money = CHART - 1;
+  buyChart(c);
+  assert.deepEqual([c.money, c.bought], [CHART - 1, []], 'no credit');
+  c.money = 2 * CHART;
+  const before = JSON.stringify(board(c)), sold = chartFor(c);
+  assert.deepEqual(sold, [skar, named('Gannet Sound'), named('Eastry')], 'nearest first');
+  buyChart(c);
+  buyChart(c);
+  assert.deepEqual([c.money, c.bought], [CHART, sold], 'charged once');
+  assert.equal(JSON.stringify(board(c)), before);
+  assert.deepEqual(parse(JSON.stringify(c)), c);
+  wait(c, DAY);
+  assert.deepEqual([c.known.length, c.bought, chartFor(c)], [PORTS.length, [], []]);
+  assert.ok([...to()].some((i) => sold.includes(i)));
+});
+
+test('ports in view when you tie up are added free', () => {
+  const c = newCareer(9), named = (n: string) => PORTS.findIndex((p) => p.name === n), skar = named('Skarhaven');
+  c.known.push(skar);
+  const { weather, contracts } = board(c), job = new Job({ ...contracts[0], to: PORTS[skar] }, weather);
+  job.status = 'delivered';
+  settle(c, job, new Boat());
+  assert.ok(c.known.includes(named('Gannet Sound')), 'in view from Skarhaven');
+  assert.ok(!c.known.includes(named('Eastry')));
+});
+
+test('a career from before charts were sold keeps them all', () => {
+  const { known: _, bought: __, ...old } = newCareer(4);
+  assert.deepEqual(parse(JSON.stringify(old))?.known, PORTS.map((_, i) => i));
+});
+
+test('the chart covers the way between any two ports you know', () => {
+  for (const a of PORTS) for (const b of PORTS) if (a !== b) {
+    const dx = b.x - a.x, dz = b.z - a.z;
+    for (const p of route(a, b)) {
+      const t = Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz)));
+      assert.ok(Math.hypot(p.x - a.x - t * dx, p.z - a.z - t * dz) < SURVEYED, `${a.name} to ${b.name}`);
+    }
+  }
 });
