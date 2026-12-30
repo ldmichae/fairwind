@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Boat, DEG, DT, Env, KN, newWater } from './sim.ts';
+import { Boat, DEG, DT, Env, KN, STOCK, build, newWater } from './sim.ts';
 import { run } from './testkit.ts';
 
 for (const [name, reef] of [['full sail', false], ['storm canvas', true]] as const)
@@ -17,6 +17,14 @@ for (const [name, reef] of [['full sail', false], ['storm canvas', true]] as con
     assert.ok(Number.isFinite(b.pos.length()) && Math.abs(b.pos.y) < 30 && speed < 40);
     assert.ok(brk > 0, 'a 45 kn sea should break');
   });
+
+test('weight makes a hull stronger, and nothing makes it weaker than stock', () => {
+  const stout = (o: Partial<typeof STOCK>) => build({ ...STOCK, ...o }).stout;
+  assert.equal(stout({}), 1);
+  assert.equal(stout({ ballast: 0 }), 1);
+  assert.ok(stout({ beam: 3.4, draft: 3.2, ballast: 4500 }) > 1.4);
+  assert.ok(stout({ length: 14 }) < 1.1, 'length alone is not strength');
+});
 
 test('breaking waves can roll a boat caught beam-on; running before them is safer', (t) => {
   const worst = (heading: number) => {

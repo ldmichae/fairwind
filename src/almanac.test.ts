@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DAY, HOUR, seaFor, darkness, dayOf, fogOn, hhmm, murkAt, tideAt, turnOf, weatherFrom, windAt } from './almanac.ts';
+import { DAY, HOUR, seaFor, stormOn, darkness, dayOf, fogOn, hhmm, murkAt, tideAt, turnOf, weatherFrom, windAt } from './almanac.ts';
 import { newCareer, parse, untilMorning, wait } from './career.ts';
 import { DEG, Env, newWater, wrap } from './sim.ts';
 import { seabed } from './world.ts';
@@ -15,7 +15,7 @@ test('wind, light and tide run on without a jump, whenever you leave', () => {
   for (let seed = 1; seed < 8; seed++)
     for (let t = 0; t < 12 * DAY; t += 60) {
       const a = windAt(seed, t), b = windAt(seed, t + 60);
-      assert.ok(Math.abs(a.kn - b.kn) < 2 && Math.abs(wrap(a.from - b.from)) < 0.25 && a.kn > 10 && a.kn < 34, `seed ${seed} at ${t}`);
+      assert.ok(Math.abs(a.kn - b.kn) < 2 && Math.abs(wrap(a.from - b.from)) < 0.25 && a.kn > 10 && a.kn < 46, `seed ${seed} at ${t}`);
       assert.ok(Math.abs(tideAt(seed, t) - tideAt(seed, t + 60)) < 0.3);
     }
   // Three hours into one trip is the same moment as setting out three hours later.
@@ -40,6 +40,20 @@ test('a south-westerly brings the ocean in, and the islands stop some of it', ()
   // North-east of the big western island, and out in the open
   assert.ok(height(1000, -1100, 1) < 0.65 * height(1000, -1100, 0));
   assert.ok(height(3000, 200, 1) > 0.95 * height(3000, 200, 0));
+});
+
+test('storms are rare, come from the ocean, raise a huge sea, and are never a surprise', () => {
+  let storms = 0, days = 0;
+  for (let seed = 1; seed < 40; seed++) for (let day = 1; day <= 40; day++) {
+    const storm = stormOn(seed, day), noon = (day - 1) * DAY + 12 * HOUR, w = windAt(seed, noon), sea = seaFor(w.kn, w.from);
+    days++;
+    if (!storm) { assert.ok(w.kn < 34 && sea < 3.7, `seed ${seed} day ${day}`); continue; }
+    storms++;
+    assert.ok(day > 2 && w.kn >= 40 && sea > 4.8 && sea < 6.5, `${sea.toFixed(1)} m`);
+    assert.ok(Math.max(...weatherFrom(seed, noon - 18 * HOUR).forecast.map((f) => f.kn)) > 34);
+    assert.equal(fogOn(seed, day), null);
+  }
+  assert.ok(storms / days > 0.06 && storms / days < 0.13, `${storms} in ${days} days`);
 });
 
 test('the forecast gets surer as the hour gets nearer', () => {

@@ -268,6 +268,7 @@ export function build(spec: Spec) {
   const span = (spec.draft - 0.55) / 1.35; // keel below the hull, against the stock boat's
   return {
     spec, halfBeam, halfWidth, cells, mass, rig, long,
+    stout: Math.max(1, mass / (3000 + STOCK.ballast) / long ** 1.6), // a boat heavy for her length needs, and has, thicker planking
     volume: cells.reduce((s, c) => s + c.vol, 0),
     cg: new Vector3(parts.reduce((s, p) => s + p.m * p.x, 0) / mass, parts.reduce((s, p) => s + p.m * p.y, 0) / mass, 0),
     // roll, yaw, pitch, with entrained water
@@ -586,7 +587,7 @@ export class Boat {
     const wet = clamp(vol / (MASS / RHO), 0, 1.3);
 
     const kn = () => `${(this.aw.speed / KN).toFixed(0)} kn of wind over the deck`;
-    this.strain('hull', slam / LIMIT.hull, dt, () => 'Hull stove in by the sea');
+    this.strain('hull', slam / (LIMIT.hull * design.stout), dt, () => 'Hull stove in by the sea');
 
     // Water aboard runs to the low side, which is what makes a flooded boat roll over.
     if (this.flood > 0) {

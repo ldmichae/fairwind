@@ -42,20 +42,25 @@ export function turnOf(seed: number, clock: number) {
   return first + Math.ceil((clock - first) / half + 1e-6) * half;
 }
 
+/** Now and then a real gale, from the ocean. It is at its worst from noon to dusk. Never in the first two days. */
+export function stormOn(seed: number, day: number) {
+  const r = dice(seed * 3001 + day * 13);
+  return day > 2 && r() < 0.1 ? { peak: 40 + r() * 5, from: OCEAN + (r() - 0.5) * 30 * DEG } : null;
+}
 /** Each day a front comes through: the wind builds, then eases, and its direction swings. */
 function front(seed: number, day: number) {
   const rand = dice(seed * 1009 + day);
   const start = 11 + rand() * 4, peak = 15 + rand() * 18, turn = dice(seed * 17 + 3);
   // It wanders smoothly from day to day, without having to add up every day so far.
   const from = 2 * Math.PI * turn() + 2.2 * Math.sin(day * 0.7 + 6 * turn()) + 1.7 * Math.sin(day * 1.37 + 6 * turn());
-  return { start, peak, from, rand };
+  return { start, peak: stormOn(seed, day)?.peak ?? peak, from };
 }
 const SPELL = DAY / 4, SHAPE = [0, 0.35, 1, 0.75];
 /** The wind at the turn of each quarter of a day, and which way the forecast is wrong about it, -1 to 1. */
 function knot(seed: number, n: number) {
-  const f = front(seed, Math.floor(n / 4) + 1), i = ((n % 4) + 4) % 4, next = front(seed, Math.floor(n / 4) + 2).from;
+  const day = Math.floor(n / 4) + 1, f = front(seed, day), i = ((n % 4) + 4) % 4, next = front(seed, day + 1).from, storm = stormOn(seed, day);
   const r = dice(seed * 4001 + n);
-  return { kn: f.start + (f.peak - f.start) * SHAPE[i], from: f.from + (wrap(next - f.from) * i) / 4, off: r() * 2 - 1, veer: r() * 2 - 1 };
+  return { kn: f.start + (f.peak - f.start) * SHAPE[i], from: storm && i ? storm.from : f.from + (wrap(next - f.from) * i) / 4, off: r() * 2 - 1, veer: r() * 2 - 1 };
 }
 export function windAt(seed: number, clock: number) {
   const n = Math.floor(clock / SPELL), s = clock / SPELL - n, a = knot(seed, n), b = knot(seed, n + 1);
@@ -68,9 +73,10 @@ export function swellAt(from: number) {
   const s = 1 - fade(30, 80, Math.abs(wrap(from - OCEAN)) / DEG);
   return s * s * (3 - 2 * s);
 }
-const fetchFor = (from: number) => 30 + 70 * swellAt(from);
+// A gale has been blowing over far more sea before it gets here.
+const fetchFor = (windKn: number, from: number) => 30 + (70 + 60 * fade(33, 42, windKn)) * swellAt(from);
 /** Wave height in open water, m, once the sea has answered the wind. */
-export const seaFor = (windKn: number, from: number) => new Env({ windKn, fetchKm: fetchFor(from) }).hs;
+export const seaFor = (windKn: number, from: number) => new Env({ windKn, fetchKm: fetchFor(windKn, from) }).hs;
 
 /** Some calmer days start in fog. When it comes and goes, or null. */
 export function fogOn(seed: number, day: number) {
@@ -101,7 +107,7 @@ export function weatherFrom(seed: number, clock: number): Weather {
       env.windFrom = w.from;
       env.gust = 0.15 + w.kn * 0.004;
       env.swell = swellAt(w.from);
-      env.fetchKm = fetchFor(w.from);
+      env.fetchKm = fetchFor(w.kn, w.from);
       env.dark = darkness(clock + t);
       env.murk = murkAt(seed, clock + t);
       env.tideKn = tideAt(seed, clock + t);

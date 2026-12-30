@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DAY, HOUR, SUNRISE, SUNSET, type Weather, dayOf, dice, fogOn, hhmm, seaFor, tideAt, turnOf } from './almanac.ts';
+import { DAY, HOUR, SUNRISE, SUNSET, type Weather, dayOf, dice, fogOn, hhmm, seaFor, stormOn, tideAt, turnOf } from './almanac.ts';
 import { EXCESS, PARTS, PLANS, SAVINGS, RANKS, TOW, board, dues, giveUp, load, newCareer, price, quote, rank, repair, save, settle, untilMorning, wait } from './career.ts';
 import { Chart } from './chart.ts';
 import { Events } from './events.ts';
@@ -396,7 +396,8 @@ function outlook() {
   const { seed, clock: now } = career, h = (now % DAY) / HOUR, words = [];
   words.push(h >= SUNRISE && h < SUNSET ? `Sunset is at ${hhmm(SUNSET * HOUR)}.` : `It is dark until sunrise at ${hhmm(SUNRISE * HOUR)}.`);
   for (const day of [dayOf(now), dayOf(now) + 1]) {
-    const f = fogOn(seed, day);
+    const f = fogOn(seed, day), noon = (day - 1) * DAY + 12 * HOUR;
+    if (stormOn(seed, day) && now < noon + 12 * HOUR) words.unshift(`Storm warning: south-westerly 40 knots and more, with seas over 4 metres, ${now < noon ? `building to its worst around ${when(noon)}` : 'blowing now'} and easing by midnight. Most boats stay in port.`);
     if (f && f.to > now && f.from < now + 18 * HOUR) words.push(f.from > now ? `Fog expected from ${hhmm(f.from)} to about ${hhmm(f.to)}.` : `Fog until about ${hhmm(f.to)}.`);
   }
   const turn = turnOf(seed, now), [run, then] = tideAt(seed, now) > 0 ? ['east', 'west'] : ['west', 'east'];

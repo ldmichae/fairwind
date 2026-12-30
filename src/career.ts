@@ -76,8 +76,9 @@ export function board(c: Career): { weather: Weather; contracts: Contract[] } {
   const weather = weatherFrom(c.seed, c.clock);
   const sky = dice(c.seed * 2003 + c.trips * 331 + day * 7); // its own dice, so special work does not change the rest
   // Rough, dark or foggy going pays better, judged on what the next few hours hold.
-  const soon = c.clock + 4 * HOUR, peak = Math.max(...weather.forecast.map((f) => f.kn));
-  const sea = Math.max(...weather.forecast.map((f) => seaFor(f.kn, f.from)));
+  // Only the next six hours count for wind, or a storm would pay those who are home before it comes.
+  const soon = c.clock + 4 * HOUR, ahead = weather.forecast.slice(0, 2);
+  const peak = Math.max(...ahead.map((f) => f.kn)), sea = Math.max(...ahead.map((f) => seaFor(f.kn, f.from)));
   const rough = 1 + Math.max(0, peak - 20) / 40 + Math.max(0, sea - 1.6) / 3;
   const blind = 1 + 0.15 * darkness(soon) + 0.2 * Math.max(murkAt(c.seed, c.clock), murkAt(c.seed, soon));
   const from = PORTS[c.port];

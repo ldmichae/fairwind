@@ -22,7 +22,7 @@ test('every port, every day, offers three sane contracts and an easy one first',
       const { contracts } = board({ ...newCareer(day * 7), clock: morning(day) + (day % 5) * 700, port });
       assert.equal(contracts.length, 3);
       for (const k of contracts) {
-        assert.ok(k.from === PORTS[port] && k.to !== k.from && k.pay > 80 && k.pay < 1200 && k.limit >= 30 * 60, JSON.stringify(k));
+        assert.ok(k.from === PORTS[port] && k.to !== k.from && k.pay > 80 && k.pay < 1800 && k.limit >= 30 * 60, JSON.stringify(k));
         assert.ok(contracts[0].pay < k.pay || k === contracts[0]);
       }
       assert.notEqual(contracts[1].to, contracts[2].to);
