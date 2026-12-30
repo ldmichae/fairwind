@@ -26,7 +26,7 @@ function noise(x: number, y: number) {
   v = v * v * (3 - 2 * v);
   return (hash(i, j) * (1 - u) + hash(i + 1, j) * u) * (1 - v) + (hash(i, j + 1) * (1 - u) + hash(i + 1, j + 1) * u) * v;
 }
-const rough = (x: number, y: number) => (noise(x, y) * 4 + noise(x * 2.1, y * 2.1) * 2 + noise(x * 4.3, y * 4.3)) / 7;
+export const rough = (x: number, y: number) => (noise(x, y) * 4 + noise(x * 2.1, y * 2.1) * 2 + noise(x * 4.3, y * 4.3)) / 7;
 
 const ISLANDS = [
   { x: 0, z: 0, r: 900, h: 110 },

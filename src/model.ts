@@ -341,7 +341,8 @@ export class BoatModel {
     });
   }
 
-  update(b: Boat, t: number) {
+  /** `yours`: seen through your own eyes, so without you in it. */
+  update(b: Boat, t: number, yours = false) {
     this.group.position.copy(b.pos);
     this.group.quaternion.copy(b.q);
     // Local +y rotation swings an aft-pointing part towards starboard.
@@ -361,7 +362,7 @@ export class BoatModel {
     const pull = Math.sign(b.oars.ahead) || Math.sign(b.oars.turn); // shortcut: a rower sways as one even when the two oars go opposite ways
     this.crew.forEach((c, i) => {
       const h = b.crew[i];
-      c.group.visible = !!h && !h.swim && !b.sunk;
+      c.group.visible = !!h && !h.swim && !b.sunk && !(yours && i === 0);
       if (c.group.visible) c.update(h, b.crew.slice(0, i).filter((o) => o.job === h.job).length, this.long, t, dt, pull ? t * 2.6 * pull : null);
     });
     this.vane.rotation.y = Math.PI - b.aw.angle + Math.PI;

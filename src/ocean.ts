@@ -12,6 +12,12 @@ const dusk = (y: number) => THREE.MathUtils.smoothstep(y, -0.2, 0) * (1 - THREE.
 const seaMap = new THREE.DataTexture(SEA_MAP, WORLD.nx, WORLD.nz, THREE.RGBAFormat);
 seaMap.minFilter = seaMap.magFilter = THREE.LinearFilter;
 seaMap.needsUpdate = true;
+// Random numbers for the ripples and foam, and for the ground in land.ts. Working them out for every pixel took a third of the frame on integrated graphics.
+export const SPECKS = 256;
+export const specks = new THREE.DataTexture(Uint8Array.from({ length: SPECKS * SPECKS }, () => Math.random() * 256), SPECKS, SPECKS, THREE.RedFormat);
+specks.wrapS = specks.wrapT = THREE.RepeatWrapping;
+specks.minFilter = specks.magFilter = THREE.LinearFilter;
+specks.needsUpdate = true;
 /** x: how much of the waves get here, y: depth / 25 m. Matches shelter() in world.ts. */
 const SEA_MAP_GLSL = /* glsl */ `
   uniform sampler2D seaMap; uniform vec2 centre; uniform float lee;
@@ -64,7 +70,7 @@ export class Ocean {
   private u = {
     waves: { value: this.waves }, gusts: { value: this.gusts }, chop: { value: 1 }, gust: { value: 0 },
     origin: { value: new THREE.Vector2() }, time: { value: 0 }, wind: { value: 0 },
-    sun: this.sun, moon: this.moon, night: this.night, dusk: this.dusk, storm: this.storm, dark: this.dark, murk: this.murk, haze: this.haze, squall: { value: new THREE.Vector4(0, 0, 1, 0) }, seaMap: { value: seaMap }, centre: { value: new THREE.Vector2() }, lee: { value: 0 },
+    sun: this.sun, moon: this.moon, night: this.night, dusk: this.dusk, storm: this.storm, dark: this.dark, murk: this.murk, haze: this.haze, squall: { value: new THREE.Vector4(0, 0, 1, 0) }, seaMap: { value: seaMap }, specks: { value: specks }, centre: { value: new THREE.Vector2() }, lee: { value: 0 },
   };
   private sea: THREE.Mesh;
 
@@ -94,14 +100,13 @@ export class Ocean {
         }`,
       fragmentShader: /* glsl */ `
         uniform vec4 waves[${N_WAVES}]; uniform vec3 gusts[${N_GUSTS}];
-        uniform float chop, gust, time, wind, haze; uniform vec2 origin; uniform vec4 squall;
+        uniform float chop, gust, time, wind, haze; uniform vec2 origin; uniform vec4 squall; uniform sampler2D specks;
         varying vec2 p0; varying vec3 world;
         ${SKY}
         ${SEA_MAP_GLSL}
-        float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float noise(vec2 p) {
           vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
-          return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+          return texture2D(specks, (i + f + .5) / ${SPECKS}.).r; // the filter blends the four corners
         }
         float ripple(vec2 p) { return noise(p * 1.7 + time * .9) + .5 * noise(p * 3.9 - time * 1.3) + .25 * noise(p.yx * 8.3 + time * 1.7); }
         void main() {
@@ -270,7 +275,7 @@ export class Wake {
     const col = this.geo.attributes.color as THREE.BufferAttribute;
     for (let i = 0; i < this.pts.length; i++) {
       const p = this.pts[i], age = now - p.t, half = 1.1 + age * 0.09;
-      const a = Math.min(0.5, p.s * 0.09) * Math.max(0, 1 - age / 24) * (1 - i / Wake.N);
+      const a = Math.min(0.5, p.s * 0.09) * Math.min(1, (age * p.s) / 2.5) * Math.max(0, 1 - age / 24) * (1 - i / Wake.N); // fades in, for when the stern lifts clear
       for (const side of [-1, 0, 1]) { // foam fades to nothing at the edges
         const X = p.x + p.rx * half * side, Z = p.z + p.rz * half * side, v = 3 * i + 1 + side;
         pos.setXYZ(v, X, env.water(X, Z, this.w).y + 0.06, Z);

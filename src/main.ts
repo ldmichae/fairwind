@@ -12,7 +12,7 @@ import { Ocean, Wake, skylight } from './ocean.ts';
 import { Boat, DEG, DT, type Design, Env, KN, LIMITS, MAX_RUDDER, PART_LABEL, type PartName, type Spec, build, compass, helm, newWater, reefName, wrap } from './sim.ts';
 import { Sights } from './sights.ts';
 import { Sound } from './sound.ts';
-import { BERTH, PORTS, seabed } from './world.ts';
+import { PORTS, seabed } from './world.ts';
 
 const $ = (id: string) => document.getElementById(id)!;
 const clamp = THREE.MathUtils.clamp;
@@ -267,7 +267,7 @@ function reefKey(code: string) {
   }
   const sail = boat[name], down = sail.reefs.length - 1, reef = code === 'KeyF' ? 0 : code === 'Digit0' ? down : +code.slice(-1);
   if (code !== 'Digit0' && reef >= down) return; // the jib has only one reef
-  sail.reef = reef;
+  boat.order(sail, reef);
   picked = null;
 }
 const press: Record<string, () => void> = {
@@ -276,9 +276,9 @@ const press: Record<string, () => void> = {
   ...Object.fromEntries(['KeyF', 'Digit0', 'Digit1', 'Digit2'].map((code) => [code, () => reefKey(code)])),
   Space: () => {
     const up = dropped();
-    boat.main.reef = up ? 0 : boat.main.reefs.length - 1;
-    boat.jib.reef = up ? 0 : boat.jib.reefs.length - 1;
+    for (const s of [boat.main, boat.jib]) boat.order(s, up ? 0 : s.reefs.length - 1);
   },
+  KeyX: () => boat.stopOrResume(),
   KeyC: () => { view = (view + 1) % 3; },
   KeyN: () => { sound.toggle(); },
   KeyM: () => { $('chart').classList.toggle('big'); },
@@ -562,17 +562,12 @@ function hint(): string {
     if (strain[name] > 1 && boat.parts[name].health > 0) return `${PART_LABEL[name]} is overloaded. Reef, or ease the sheets.`;
   if (strain.rudder > 1 && boat.parts.rudder.health > 0) return 'Rudder is straining. Steer gently or slow down.';
   if (boat.parts.rudder.health === 0) return 'Rudder jammed. Steer with the sails: ease the main to bear away, ease the jib to turn upwind.';
-  const left = job ? job.distance(boat) : Infinity, near = left < 450;
-  if (left < BERTH && boat.vel.length() > 2.5 * KN) return 'Too fast to berth. Get below 2.5 knots.';
-  if (near && boat.bare) return left > BERTH ? 'Row with W, back water with S, turn with A and D. Hitting anything costs you a fine.' : '';
-  if (near && !dropped()) return 'Coming in. Drop sail with Space in good time, because it takes a while. Then row in between the ships to the orange buoys.';
   if (dropped() && !boat.bare) return '';
-  if (boat.bare) return env.windKn > 30 ? '' : 'No sail up. Row with W and S, or press Space to set sail.';
+  if (boat.bare) return env.windKn > 30 || (job && job.distance(boat) < 450) ? '' : 'No sail up. Row with W and S, or press Space to set sail.';
   if (env.windKn < 3) return 'Hardly any wind.' + (job ? '' : ' Raise it with the slider.');
   if (heel > 33) return 'Overpowered. Reef (1 then 1 or 2 for the mainsail, 2 then 1 for the jib), or ease the sheets.';
   if (off < 24 && boat.speed < 1.2) return 'In irons. Hold A or D until the wind is off to one side.';
   if (off < 24) return 'Too close to the wind. Bear away.';
-  if (job && PORTS.some((p) => Math.hypot(p.x - boat.pos.x, p.z - boat.pos.z) < 300)) return 'Hitting anything in harbour costs you a fine. Space drops the sails, which takes a while, then W and S row.';
   if (boat.autoTrim) return '';
   for (const [s, name, haul, ease] of [[boat.main, 'Mainsail', 'W', 'S'], [boat.jib, 'Jib', 'E', 'Q']] as const) {
     if (s.up === 0) continue;
@@ -584,7 +579,7 @@ function hint(): string {
 const text = (id: string, s: string) => { const el = $(id); if (el.textContent !== s) el.textContent = s; };
 const turn = (id: string, y: number, a: number) => $(id).setAttribute('transform', `translate(0 ${y}) rotate(${a / DEG})`);
 /** What a sail is set to, and how long until it is. */
-const canvas = (s: typeof boat.main) => reefName(s) + (s.up === s.reefs[s.reef] ? '' : s.eta === null ? ', next' : s.eta === Infinity ? (boat.crew.some((h) => h.job === jobOf(boat, s) && !h.there) ? ', on the way' : ', stopped') : `, ${Math.ceil(s.eta)} s`);
+const canvas = (s: typeof boat.main) => reefName(s) + (s.up === s.reefs[s.reef] ? '' : s.stopped ? ', stopped' : s.eta === null ? ', next' : s.eta === Infinity ? (boat.crew.some((h) => h.job === jobOf(boat, s) && !h.there) ? ', on the way' : ', stopped') : `, ${Math.ceil(s.eta)} s`);
 function instruments() {
   const heel = Math.round(boat.heel / DEG);
   text('kn', (boat.speed / KN).toFixed(1));
@@ -623,7 +618,7 @@ function placeCamera(dt: number) {
     camera.clearViewOffset();
   }
   if (view === 1 && !boat.sunk) {
-    boat.arm(-4.4 * design.long, 2.9, 0, eye).add(boat.pos);
+    boat.arm(-4.4 * design.long, 1.75, 0, eye).add(boat.pos);
     camera.up.copy(up).lerp(boat.u, 0.6).normalize(); // follow some of the roll: all of it is sickening
     const a = boat.heading + (yaw - 0.5);
     look.set(eye.x + 20 * Math.sin(a), eye.y - 20 * (pitch - 0.28) - 1, eye.z - 20 * Math.cos(a));
@@ -687,8 +682,8 @@ renderer.setAnimationLoop((now) => {
   hemi.intensity = 0.6 * daylight;
   scene.environmentIntensity = 0.4 * daylight;
   hemi.intensity += 1.2 * sights.squall.glare; // lightning
-  model.update(boat, time);
-  boat.arm(-4.6 * design.long, 0, 0, eye).add(boat.pos);
+  model.update(boat, time, view === 1);
+  boat.arm(-3 * design.long, 0, 0, eye).add(boat.pos); // under the hull, so the wake is never seen to start
   wake.update(env, eye.x, eye.z, boat.r, boat.speed, time);
   land.update(env, ocean.storm.value, ocean.haze.value, ocean.tint);
   (wake.mesh.material as THREE.MeshBasicMaterial).color.copy(ocean.tint);

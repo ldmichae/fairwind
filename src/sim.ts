@@ -323,6 +323,7 @@ export type Sail = {
   area: number; x: number; y: number; min: number; max: number; reefs: readonly number[];
   reef: number; // index into reefs: what you asked for
   up: number; // how much of the sail is set, 0..1, which follows as fast as the crew can work
+  stopped: boolean; // told to leave it as it is, part way
   team: number; // how many are working on it
   eta: number | null; // seconds until it is as asked, Infinity while nobody can work on it, null while it waits its turn
   sheet: number; // widest angle the sheet allows, radians
@@ -368,8 +369,8 @@ export class Boat {
   om = new Vector3(); // angular velocity, boat axes
   rudder = 0; // radians, + turns to starboard
   autoTrim = true;
-  main: Sail = { area: 26, x: -1, y: 5.6, min: 3 * DEG, max: 85 * DEG, reefs: [1, 0.7, 0.42, 0], reef: 0, up: 1, team: 0, eta: null, sheet: 0.3, angle: 0, free: 0, aoa: 0 };
-  jib: Sail = { area: 24, x: 2.6, y: 4.9, min: 9 * DEG, max: 80 * DEG, reefs: [1, 0.6, 0], reef: 0, up: 1, team: 0, eta: null, sheet: 0.3, angle: 0, free: 0, aoa: 0 };
+  main: Sail = { area: 26, x: -1, y: 5.6, min: 3 * DEG, max: 85 * DEG, reefs: [1, 0.7, 0.42, 0], reef: 0, up: 1, stopped: false, team: 0, eta: null, sheet: 0.3, angle: 0, free: 0, aoa: 0 };
+  jib: Sail = { area: 24, x: 2.6, y: 4.9, min: 9 * DEG, max: 80 * DEG, reefs: [1, 0.6, 0], reef: 0, up: 1, stopped: false, team: 0, eta: null, sheet: 0.3, angle: 0, free: 0, aoa: 0 };
   // Instruments, refreshed every step
   aw = { speed: 0, angle: 0 }; // apparent wind; angle it comes from, + starboard
   speed = 0; // through the water, m/s, + ahead
@@ -431,6 +432,17 @@ export class Boat {
   point(heading: number) {
     this.q.setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2 - heading);
     this.axes();
+  }
+
+  /** Ask for a sail to be set, reefed or taken in. */
+  order(s: Sail, reef: number) {
+    s.reef = reef;
+    s.stopped = false;
+  }
+  /** Leave the sails as they are, so that everyone is free for something else. Ask again to carry on. */
+  stopOrResume() {
+    const undone = [this.main, this.jib].filter((s) => s.up !== s.reefs[s.reef]), stop = undone.some((s) => !s.stopped);
+    for (const s of undone) s.stopped = stop;
   }
 
   get heading() { return (Math.atan2(this.f.x, -this.f.z) + 2 * Math.PI) % (2 * Math.PI); }
@@ -542,7 +554,7 @@ export class Boat {
   private work(dt: number, env: Env) {
     while (this.crew.length < this.hands) this.crew.push(hand('rest'));
     this.crew.length = this.hands;
-    const todo = (s: Sail) => this.parts.rig.health > 0 && s.up !== s.reefs[s.reef];
+    const todo = (s: Sail) => this.parts.rig.health > 0 && !s.stopped && s.up !== s.reefs[s.reef];
     this.hauling = this.hauling.filter(todo);
     for (const s of [this.main, this.jib]) if (todo(s) && !this.hauling.includes(s)) this.hauling.push(s);
     const lean = Math.abs(this.heel) / DEG, sea = env.hs * (env.seabed?.shelter(this.pos.x, this.pos.z, env.swell) ?? 1);

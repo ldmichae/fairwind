@@ -36,6 +36,28 @@ test('alone, the sails wait until the pumping stops; with a deckhand they do not
   assert.ok(alone > helped + 30);
 });
 
+test('work on the sails can be stopped part way, and taken up again', () => {
+  const b = safe(), e = new Env({ windKn: 10, gust: 0 });
+  run(b, e, 10, 60 * DEG);
+  b.order(b.main, 3);
+  b.order(b.jib, 2);
+  run(b, e, 12, 60 * DEG);
+  b.stopOrResume();
+  const main = b.main.up, jib = b.jib.up;
+  assert.ok(main > 0 && main + jib < 2, 'part way');
+  run(b, e, 15, 60 * DEG);
+  assert.ok(b.main.up === main && b.jib.up === jib && b.helmed && !b.hauling.length, 'left as they were, and back at the tiller');
+  b.stopOrResume();
+  run(b, e, 120, 60 * DEG);
+  assert.ok(b.bare, 'carried on to the end');
+  b.order(b.main, 0);
+  run(b, e, 8, 60 * DEG);
+  b.stopOrResume();
+  b.order(b.main, 3);
+  run(b, e, 60, 60 * DEG);
+  assert.ok(b.bare, 'a new order needs no other key');
+});
+
 test('nobody steers while the only one aboard works the sails, until they walk back', () => {
   const b = safe(), e = new Env({ windKn: 10, gust: 0 });
   run(b, e, 10, 60 * DEG);
