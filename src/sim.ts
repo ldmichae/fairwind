@@ -388,9 +388,10 @@ export class Boat {
   crew: Hand[] = [hand('helm')]; // the same people, you first
   lost = 0; // deckhands who were not picked up in time
   steering = false; // you want the tiller now, whatever else there is to do
+  locked = false; // the tiller, at the angle it was left, which frees you for other work
   shout = ''; // news of the crew, for whoever passes it on
   luck = Math.random;
-  private loose = 0; // rudder angle with nobody at the tiller
+  private loose = 0; // rudder angle with nobody at the tiller, or with it locked
   private grab = 0; // seconds alongside someone in the water
   hauling: Sail[] = []; // sails to be set, reefed or taken in, in the order you asked
   oars = { ahead: 0, turn: 0 }; // -1..1 each, + ahead and + to starboard. They work only with no sail up
@@ -450,7 +451,7 @@ export class Boat {
   get bare() { return this.parts.rig.health === 0 || [this.main, this.jib].every((s) => s.up === 0); }
   /** There is water to pump, and you have asked for it. */
   get wantsPump() { return this.pumping && this.flood > 0 && this.parts.pump.health > 0; }
-  private at(...jobs: Hand['job'][]) { return this.crew.reduce((n, h) => n + +(h.there && !h.swim && jobs.includes(h.job)), 0); }
+  at(...jobs: Hand['job'][]) { return this.crew.reduce((n, h) => n + +(h.there && !h.swim && jobs.includes(h.job)), 0); }
   get helmed() { return this.at('helm') > 0; }
   get rowers() { return this.at('aft', 'fore'); }
   get swimmers() { return this.crew.filter((h) => h.swim); }
@@ -550,6 +551,12 @@ export class Boat {
     }
   }
 
+  /** Lock the tiller at an angle. It takes someone at it to do so. */
+  lock(angle: number) {
+    if (!this.helmed) return;
+    this.loose = angle;
+    this.locked = true;
+  }
   /** Everyone goes about their work: the sails, the pump, the oars and the tiller. */
   private work(dt: number, env: Env) {
     while (this.crew.length < this.hands) this.crew.push(hand('rest'));
@@ -636,7 +643,8 @@ export class Boat {
     if (this.time === 0) for (const s of [this.main, this.jib]) s.up = s.reefs[s.reef]; // set before casting off
     this.time += dt;
     this.work(dt, env);
-    if (this.helmed) this.loose = this.rudder;
+    if (this.locked) this.rudder = this.loose;
+    else if (this.helmed) this.loose = this.rudder;
     else this.rudder = this.loose -= this.loose * Math.min(1, dt * 1.5); // left alone it trails
     if (parts.rudder.health === 0) this.rudder = this.jam;
     this.leak(dt, env);

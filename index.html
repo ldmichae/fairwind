@@ -27,6 +27,7 @@
   dd { margin: 0; text-align: right; min-width: 72px; }
   #speed, dd, output { font-variant-numeric: tabular-nums; }
   #hint { z-index: 2; position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); padding: 8px 14px; font-size: 16px; }
+  @media (min-width: 1100px) { #hint { left: 496px; right: 284px; transform: none; width: fit-content; margin: 0 auto; } } /* between the panels */
   .compass .fix { display: none; }
   #plan .check { justify-content: flex-start; gap: 8px; }
   #hint:empty, #radio:empty { display: none; }
@@ -115,6 +116,7 @@
   <table>
     <tr><td>A / D</td><td>Steer to port / starboard</td></tr>
     <tr><td>H</td><td>Hold this heading</td></tr>
+    <tr><td>K</td><td>Lock the tiller, to work elsewhere, or unlock it</td></tr>
     <tr><td>W / S</td><td>Mainsail in / out</td></tr>
     <tr><td>E / Q</td><td>Jib in / out</td></tr>
     <tr><td>T</td><td>Auto-trim on / off</td></tr>
@@ -216,7 +218,7 @@
       <ul id="yard"></ul>
       <h2>Crew</h2>
       <p class="quiet" id="hands"></p>
-      <p class="quiet">Alone, you do one thing at a time, and nobody steers while you are at the sails or the pump. With deckhands you keep the tiller and they do the work, quicker the more there are. People on deck can be thrown overboard when the boat leans past 30° or takes heavy water, so reef early.</p>
+      <p class="quiet">Alone, you do one thing at a time, and nobody steers while you are at the sails or the pump. With deckhands you keep the tiller and they do the work, quicker the more there are. Lock the tiller (K) and you can lend a hand while she sails herself, though she wanders off course. People on deck can be thrown overboard when the boat leans past 30° or takes heavy water, so reef early.</p>
       <p><button id="hire">Hire a deckhand</button><button id="dismiss">Let one go</button></p>
     </section>
   </div>

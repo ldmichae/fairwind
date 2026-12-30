@@ -215,3 +215,38 @@ test('wages run by the minute at sea, are owed even for a failure, and an old sa
   assert.equal(parse(JSON.stringify(c))?.crew, 1);
   assert.equal(parse(JSON.stringify({ ...c, crew: bunks(STOCK) + 1 })), null);
 });
+
+test('nobody leaves their seat to pump', () => {
+  for (const hands of [1, 2, 3, 4]) {
+    const b = safe(hands), e = new Env({ windKn: 10, gust: 0 }), where = () => b.crew.map((h) => [h.x, h.z]);
+    run(b, e, 5);
+    const before = where();
+    b.flood = 0.5;
+    b.pumping = true;
+    for (let n = 0; n < 5; n++) {
+      run(b, e, 0.5);
+      assert.deepEqual(where(), before);
+      assert.ok(b.at('pump') === 1 && b.helmed === hands > 1, `${hands} aboard`);
+    }
+    assert.ok(b.flood < 0.5);
+  }
+});
+
+test('with the tiller locked you lend a hand, and the rudder stays put', () => {
+  const at = (hands: number, set: (b: Boat) => void) => { const b = safe(hands), e = new Env({ windKn: 10, gust: 0 }); run(b, e, 0.1); b.lock(4 * DEG); set(b); run(b, e, 0.05); return jobs(b); };
+  const main = (b: Boat) => { b.main.reef = 1; }, both = (b: Boat) => { b.main.reef = 3; b.jib.reef = 2; }, pump = (b: Boat) => { b.flood = 0.5; b.pumping = true; };
+  assert.deepEqual([1, 2, 3].map((n) => at(n, main)), ['main', 'main,main', 'main,main,main']);
+  assert.deepEqual([at(2, both), at(2, (b) => { main(b); pump(b); }), at(2, () => {})], ['jib,main', 'main,pump', 'helm,rest']);
+
+  const b = safe(1), e = new Env({ windKn: 10, gust: 0 });
+  run(b, e, 5, 90 * DEG);
+  b.lock(4 * DEG);
+  b.main.reef = 1;
+  run(b, e, 8);
+  assert.ok(!b.helmed && b.main.team === 1 && b.rudder === 4 * DEG, 'at the mast with the rudder held');
+  b.locked = false;
+  run(b, e, 3);
+  assert.ok(Math.abs(b.rudder) < 1 * DEG, 'unlocked, it trails');
+  b.lock(4 * DEG);
+  assert.ok(!b.locked, 'out of reach from the mast');
+});

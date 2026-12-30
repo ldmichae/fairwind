@@ -1,6 +1,6 @@
 // The boat you see. The hull is lofted from the same lines the physics floats on.
 import * as THREE from 'three';
-import { COCKPIT, type Hand, type Job } from './crew.ts';
+import { COCKPIT, type Hand, type Post, postOf } from './crew.ts';
 import { type Boat, CABIN, type Design, LOA, bottom, sheer, wrap } from './sim.ts';
 
 const MAST_X = 1, BOOM_Y = 1.95;
@@ -111,8 +111,8 @@ class SailMesh {
 }
 
 /** How each job is done: height of the hips above the hull's waterline, which way to face (radians round from the bow to port), and whether sitting. */
-const POSES: Record<Job, { y: number; face: number; sits: boolean }> = {
-  helm: { y: 1.27, face: Math.PI / 2, sits: true }, rest: { y: 1.27, face: -Math.PI / 2, sits: true }, pump: { y: 1.98, face: 0, sits: false },
+const POSES: Record<Post, { y: number; face: number; sits: boolean }> = {
+  helm: { y: 1.27, face: Math.PI / 2, sits: true }, rest: { y: 1.27, face: -Math.PI / 2, sits: true },
   main: { y: 2.42, face: 0, sits: false }, jib: { y: 2.1, face: 0, sits: false }, aft: { y: 1.28, face: Math.PI, sits: true }, fore: { y: 1.32, face: Math.PI, sits: true },
 };
 /** Height of what you walk on. */
@@ -156,7 +156,7 @@ export class Figure {
   private stride = 0;
 
   /** Go where the hand is, walking or working. `stroke` is where the oars have got to, or null when they rest. */
-  update({ job, x, z, there, path }: Hand, nth: number, long: number, t: number, dt: number, stroke: number | null) {
+  update({ x, z, there, path }: Hand, job: Post, nth: number, long: number, t: number, dt: number, stroke: number | null) {
     const { y, face, sits } = POSES[job], ease = this.placed ? Math.min(1, dt * 7) : 1, at = this.group.position;
     const dx = x * long - at.x, dz = z - at.z, gone = this.placed ? Math.hypot(dx, dz) : 0;
     this.placed = true;
@@ -167,7 +167,7 @@ export class Figure {
     this.group.rotation.y += wrap(facing - this.group.rotation.y) * ease;
     const step = Math.sin(this.stride), work = there ? job : 'walk', beat = Math.sin(t * 4 + nth * 1.5);
     const rows = work === 'aft' || work === 'fore', hauls = work === 'main' || work === 'jib', pull = stroke === null ? 0 : Math.cos(stroke);
-    bend(this.torso, rows ? -0.1 - 0.38 * pull : work === 'pump' ? -0.75 - 0.22 * beat : hauls ? -0.12 - 0.12 * beat : work === 'walk' ? -0.22 : -0.08);
+    bend(this.torso, rows ? -0.1 - 0.38 * pull : hauls ? -0.12 - 0.12 * beat : work === 'walk' ? -0.22 : -0.08);
     this.legs.forEach(({ top, low }, i) => {
       const swing = i ? -step : step;
       if (work === 'walk') { // straight to it: easing would lag behind the feet
@@ -180,7 +180,7 @@ export class Figure {
     });
     this.arms.forEach(({ top, low }, i) => {
       const swap = i ? -beat : beat;
-      bend(top, rows ? 1.05 + 0.35 * pull : work === 'pump' ? 1.35 : hauls ? 2.3 + 0.55 * swap : work === 'helm' ? (i ? 0.55 : 1.1) : work === 'walk' ? 0.25 - 0.4 * (i ? -step : step) : 0.45);
+      bend(top, rows ? 1.05 + 0.35 * pull : hauls ? 2.3 + 0.55 * swap : work === 'helm' ? (i ? 0.55 : 1.1) : work === 'walk' ? 0.25 - 0.4 * (i ? -step : step) : 0.45);
       bend(low, rows ? 0.75 - 0.6 * pull : work === 'helm' ? 0.25 : work === 'rest' ? 0.9 : 0.35);
       top.rotation.x = (rows ? -0.35 : 0) * (i ? -1 : 1);
     });
@@ -363,7 +363,7 @@ export class BoatModel {
     this.crew.forEach((c, i) => {
       const h = b.crew[i];
       c.group.visible = !!h && !h.swim && !b.sunk && !(yours && i === 0);
-      if (c.group.visible) c.update(h, b.crew.slice(0, i).filter((o) => o.job === h.job).length, this.long, t, dt, pull ? t * 2.6 * pull : null);
+      if (c.group.visible) c.update(h, postOf(h, i), b.crew.slice(0, i).filter((o) => o.job === h.job).length, this.long, t, dt, pull ? t * 2.6 * pull : null);
     });
     this.vane.rotation.y = Math.PI - b.aw.angle + Math.PI;
     const tack = new THREE.Vector3(), head = new THREE.Vector3();

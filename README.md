@@ -57,6 +57,7 @@ Carry cargo and passengers between ports under sail. The sea and the wind are si
 - **Crew** are a number, with no names or skills: up to 1 deckhand in a boat under 8 m, 2 under 12 m, 3 above. They buy safety more than time.
   - Two, three and four pairs of hands, you included, are 1.6, 2 and 2.3 times as fast as one on the same sail. Two deckhands can share out both sails, or one can pump meanwhile. A second pair of oars tells most against the wind.
   - **Someone has to be at the tiller to steer.** Deckhands take the other jobs first. Alone, you leave the tiller to do them and the rudder trails until you have walked back. A or D calls you back, and the job waits.
+  - **K locks the tiller**, and you become one more pair of hands until you steer again. The rudder stays where it was, or at its recent average if you were holding a heading. She wanders about 10° in half a minute in a light wind, and much further in a strong one. You have to be at the tiller to lock it.
   - Everyone walks to their work, slower when she leans or the sea is up. You are the one in yellow.
   - **Deckhands can go overboard** past 30° of heel, in heavy water, or when a crash gybe swings the boom over whoever is at the mast. The cockpit is ten times safer. You never go, or there would be nobody to turn back.
   - To rescue one, stop within 5 m, below 2.5 knots, for 2 seconds. They last 3 to 7 minutes, less in big seas. Losing one costs 150 crowns and 12 reputation. If the boat sinks, everyone takes to the raft.

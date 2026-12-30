@@ -36,6 +36,8 @@ let harbour = new Harbour(0);
 let logbook = new Logbook(PORTS[career.port], '', 0);
 let logged = -9; // when you last wrote in it, by the boat's clock
 let hold: number | null = null; // heading being held
+let balance = 0; // the rudder angle that has kept that heading, on average over some seconds
+let refused = -9; // when you last tried to lock a tiller you were not at, by the boat's clock
 let steered = -9; // when you last steered, by the boat's clock
 
 // --- Scene ---
@@ -128,7 +130,7 @@ function launch() {
   harbour = new Harbour(career.seed + career.clock); // the same yard for a restart
   harbour.update(0, boat);
   logbook = new Logbook(boat.pos, hhmm(career.clock), boat.heading);
-  logged = -9;
+  logged = refused = -9;
   showLog();
   hold = null;
   bigChart(false);
@@ -290,7 +292,17 @@ function showLog() {
   $('log-rows').replaceChildren(...logbook.entries.toReversed().map((e) => el('tr', '', el('td', e.at), el('td', degrees(e.heading)), el('td', ran(e.run)))));
 }
 const press: Record<string, () => void> = {
-  KeyH: () => { hold = hold === null ? boat.heading : null; },
+  KeyH: () => {
+    hold = hold === null ? boat.heading : null;
+    balance = boat.rudder;
+    boat.locked = false;
+  },
+  KeyK: () => {
+    if (boat.locked) { boat.locked = false; return; }
+    boat.lock(hold === null ? boat.rudder : balance); // holding a heading, the rudder swings with every wave
+    if (boat.locked) { hold = null; steered = -9; } // and off to work at once
+    else refused = boat.time;
+  },
   KeyT: () => { boat.autoTrim = !boat.autoTrim; },
   ...Object.fromEntries(['KeyF', 'Digit0', 'Digit1', 'Digit2'].map((code) => [code, () => reefKey(code)])),
   Space: () => {
@@ -360,10 +372,12 @@ slider('fetch', (v) => `${v} km`, (v) => { env.fetchKm = v; });
 function control(dt: number) {
   const steer = (held.has('KeyD') || held.has('ArrowRight') ? 1 : 0) - (held.has('KeyA') || held.has('ArrowLeft') ? 1 : 0);
   if (steer) hold = null;
+  if (steer) boat.locked = false;
   if (steer) steered = boat.time;
   boat.steering = Math.abs(boat.time - steered) < 3; // stay a moment, or each tap would send you to and fro
   const want = steer ? steer * MAX_RUDDER : hold === null ? 0 : helm(boat, hold);
   boat.rudder += clamp(want - boat.rudder, -1.2 * dt, 1.2 * dt);
+  balance += (boat.rudder - balance) * Math.min(1, dt / 5);
 
   boat.pumping = held.has('KeyP');
 
@@ -411,7 +425,7 @@ function condition(dt: number) {
     const over = strain[name] > 1 && p.health > 0;
     show(name, p.health, p.health === 0 ? BROKEN[name] : over ? 'Straining' : `${Math.ceil(p.health * 100)}%`, over || p.health === 0);
   }
-  show('flood', boat.flood / (design.volume * 0.85), `${Math.round(boat.flood * 1000)} L`, boat.flood > 1);
+  show('flood', boat.flood / (design.volume * 0.85), `${boat.wantsPump && boat.at('pump') ? 'Pumping, ' : ''}${Math.round(boat.flood * 1000)} L`, boat.flood > 1);
 }
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const miles = (mi: number) => `${mi.toFixed(1)} mi`;
@@ -580,6 +594,7 @@ function hint(): string {
   if (sail) return `${PART_LABEL[sail]}: F for full, 1 for ${sail === 'main' ? 'one reef, 2 for two reefs' : 'one reef'}, 0 for down.`;
   const heel = Math.abs(boat.heel) / DEG, off = Math.abs(boat.aw.angle) / DEG;
   if (heel > 70) return 'Knocked down. Hang on.';
+  if (boat.time - refused < 3) return 'You have to be at the tiller to lock it. Hold A or D to go back to it, then press K.';
   if (boat.time - logged < 3) { const e = logbook.entries.at(-1)!; return `Logged at ${e.at}: heading ${degrees(e.heading)}, ${ran(e.run)} run.`; }
   const wet = boat.swimmers[0]?.swim;
   if (wet) {
@@ -634,7 +649,8 @@ function instruments() {
   text('main', gone ? 'Gone' : boat.parts.main.health === 0 ? 'Torn' : canvas(boat.main));
   text('jib', gone ? 'Gone' : boat.parts.jib.health === 0 ? 'Torn' : canvas(boat.jib));
   text('trim', boat.autoTrim ? 'Auto' : 'Manual');
-  text('helm', !boat.helmed ? 'Nobody' : hold === null ? 'By hand' : `Hold ${String(Math.round(hold / DEG) % 360).padStart(3, '0')}°`);
+  const angle = Math.round(boat.rudder / DEG);
+  text('helm', boat.locked ? `Locked${angle ? ` ${Math.abs(angle)}° ${angle < 0 ? 'port' : 'stbd'}` : ''}` : !boat.helmed ? 'Nobody' : hold === null ? 'By hand' : `Hold ${String(Math.round(hold / DEG) % 360).padStart(3, '0')}°`);
   text('sea', `Waves ${env.hs.toFixed(1)} m, ${((2 * Math.PI) / env.peak).toFixed(1)} s apart. The sea takes about half a minute to answer the wind.`);
   text('hint', hint());
   turn('g-wind', 0, boat.aw.angle);

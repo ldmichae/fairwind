@@ -10,29 +10,32 @@ export type Hand = Spot & { // where on deck, on a hull drawn 10 m long
   goal: string;
   swim: { x: number; z: number; time: number } | null; // in the water, in the world, for so many seconds
 };
+export type Post = Exclude<Job, 'pump'>;
 /** Where each job is done. A second and third hand stand further along. */
-export const PLACES: Record<Job, { at: [number, number]; next: [number, number] }> = {
-  helm: { at: [-3.1, 0.68], next: [0, 0] }, rest: { at: [-2.6, -0.7], next: [-0.75, 0] }, pump: { at: [-3.9, -0.35], next: [0, 0] },
+export const PLACES: Record<Post, { at: [number, number]; next: [number, number] }> = {
+  helm: { at: [-3.1, 0.68], next: [0, 0] }, rest: { at: [-2.6, -0.7], next: [-0.75, 0] },
   main: { at: [0.45, 0.3], next: [0.1, -0.62] }, jib: { at: [3.7, 0.12], next: [-0.7, -0.2] }, aft: { at: [-1.95, 0], next: [0, 0] }, fore: { at: [3.5, 0], next: [0, 0] },
 };
 export const COCKPIT = -1.75; // people aft of here sit low, behind the coamings
 const WALK = 1.3; // m/s on a level deck
 
-export const hand = (job: Job): Hand => ({ job, x: PLACES[job].at[0], z: PLACES[job].at[1], there: true, path: [], goal: '', swim: null });
+export const hand = (job: Post): Hand => ({ job, x: PLACES[job].at[0], z: PLACES[job].at[1], there: true, path: [], goal: '', swim: null });
+/** Pumping is done from where you sit: the tiller for you, and the cockpit seats for a deckhand. */
+export const postOf = (h: Hand, i: number): Post => (h.job !== 'pump' ? h.job : i ? 'rest' : 'helm');
 export const jobOf = (b: Boat, s: Sail): Job => (s === b.main ? 'main' : 'jib');
 
-/** Share out the work. Deckhands do it, and you keep the tiller unless something would be left with nobody. */
+/** Share out the work. Deckhands do it, and you keep the tiller unless it is locked or something would be left with nobody. */
 export function assign(b: Boat) {
-  const [you, ...rest] = b.crew, deck = rest.filter((h) => !h.swim), jobs: Job[] = [];
+  const [you, ...rest] = b.crew, deck = rest.filter((h) => !h.swim), jobs: Job[] = [], workers = deck.length + +(b.locked && !b.steering);
   if (b.wantsPump) jobs.push('pump');
-  const spare = Math.max(1, deck.length - jobs.length);
+  const spare = Math.max(1, workers - jobs.length);
   if (b.hauling.length) {
     const second = b.hauling.length > 1 ? Math.floor(spare / 2) : 0;
     b.hauling.forEach((s, i) => { for (let n = 0; n < (i ? second : spare - second); n++) jobs.push(jobOf(b, s)); });
   } else if (b.bare) {
     // Alone and moving, you are better off at the tiller, unless you mean to row.
     const way = Math.abs(b.speed);
-    if (deck.length || way < 1 || (way < 2.4 && (b.oars.ahead || b.oars.turn))) jobs.push('aft');
+    if (workers || way < 1 || (way < 2.4 && (b.oars.ahead || b.oars.turn))) jobs.push('aft');
     if (spare > 1) jobs.push('fore');
   }
   const mine = jobs[deck.length]; // the first job there is no deckhand for
@@ -47,7 +50,7 @@ export function walk(b: Boat, dt: number, lean: number, sea: number) {
   const pace = lean > 60 ? 0 : (WALK * dt) / (1 + lean / 25 + 0.15 * sea) / b.design.long;
   b.crew.forEach((h, i) => {
     if (h.swim) return;
-    const { at, next } = PLACES[h.job], nth = b.crew.slice(0, i).filter((o) => o.job === h.job && !o.swim).length, to = { x: at[0] + next[0] * nth, z: at[1] + next[1] * nth }, goal = h.job + nth;
+    const post = postOf(h, i), { at, next } = PLACES[post], nth = b.crew.slice(0, i).filter((o, n) => postOf(o, n) === post && !o.swim).length, to = { x: at[0] + next[0] * nth, z: at[1] + next[1] * nth }, goal = post + nth;
     if (goal !== h.goal) {
       h.goal = goal;
       const side = b.heel > 0 ? -1 : 1, along = (x: number) => ({ x, z: side * Math.max(0, b.design.halfBeam(x) - 0.32) });
