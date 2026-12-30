@@ -2,7 +2,7 @@
 import { DAY, HOUR, MORNING, type Weather, darkness, dice, murkAt, seaFor, weatherFrom } from './almanac.ts';
 import { type Contract, type Job, legMiles } from './job.ts';
 import { type Boat, LIMITS, PART_LABEL, type PartName, STOCK, type Spec } from './sim.ts';
-import { PORTS, inSight } from './world.ts';
+import { PORTS, SAVE, WORLDS, inSight } from './world.ts';
 
 export const PARTS = Object.keys(PART_LABEL) as PartName[];
 /** Crowns to bring a part from nothing to new, before the surcharge for broken gear. */
@@ -22,6 +22,7 @@ export const bunks = (b: Spec) => (b.length < 8 ? 1 : b.length < 12 ? 2 : 3);
 
 /** One career. The seed, clock and trips so far fix the weather and the contracts, so reloading the page cannot reroll them. */
 export type Career = { version: 1; seed: number;
+  world: number; // which map, see world.ts
   clock: number; // seconds of play since midnight on day 1
   trips: number;
   money: number; port: number; parts: Record<PartName, number>; boat: Spec; rep: number;
@@ -55,10 +56,11 @@ export const PLANS: { title: string; about: string; spec: Spec }[] = [
 
 const sighted = (port: number) => PORTS.flatMap((p, i) => (i !== port && inSight(PORTS[port], p) ? i : []));
 /** What you start with charts of: home, the nearest port so that there is work, and whatever is in view. */
+const FAR = 3.5; // miles, the longest trip anyone will pay for
 const HOME = [...new Set([0, PORTS.reduce((a, p, i) => (i && (!a || legMiles(PORTS[0], p) < legMiles(PORTS[0], PORTS[a])) ? i : a), 0), ...sighted(0)])];
 
 export const newCareer = (seed: number, boat: Spec = STOCK, gps = false): Career => ({
-  version: 1, seed, clock: MORNING, trips: 0, money: SAVINGS - price(boat), port: 0, boat, rep: 0, crew: 0, known: [...HOME], bought: [], gps,
+  version: 1, seed, world: 0, clock: MORNING, trips: 0, money: SAVINGS - price(boat), port: 0, boat, rep: 0, crew: 0, known: [...HOME], bought: [], gps,
   parts: { main: 0.85, jib: 0.85, rig: 0.9, rudder: 0.9, hull: 0.96, pump: 0.8 }, // she has had previous owners
 });
 
@@ -96,7 +98,7 @@ export function board(c: Career): { weather: Weather; contracts: Contract[] } {
   const rough = 1 + Math.max(0, peak - 20) / 40 + Math.max(0, sea - 1.6) / 3;
   const blind = 1 + 0.15 * darkness(soon) + 0.2 * Math.max(murkAt(c.seed, c.clock), murkAt(c.seed, soon));
   const from = PORTS[c.port];
-  const others = PORTS.filter((p, i) => p !== from && c.known.includes(i)).sort((a, b) => legMiles(from, a) - legMiles(from, b));
+  const others = PORTS.filter((p, i) => p !== from && c.known.includes(i) && legMiles(from, p) < FAR).sort((a, b) => legMiles(from, a) - legMiles(from, b));
   const pick = <T>(list: readonly T[]) => list[Math.floor(rand() * list.length)];
   const minutes = (miles: number, ease: number) => tidy((16 + miles * 18) * ease, 5) * 60;
 
@@ -147,9 +149,19 @@ export function repair(c: Career, name: PartName) {
   c.money -= bill;
 }
 
-/** The ports on the chart for sale here: the three nearest that you have no chart of. */
-export const chartFor = (c: Career) => PORTS.map((_, i) => i).filter((i) => !c.known.includes(i) && !c.bought.includes(i))
-  .sort((a, b) => legMiles(PORTS[c.port], PORTS[a]) - legMiles(PORTS[c.port], PORTS[b])).slice(0, 3);
+/** The ports on the chart for sale here: three you lack, or the last four together. The nearest first, but each within a trip of one you will know by then. */
+export function chartFor(c: Career) {
+  const have = [...c.known, ...c.bought], left = PORTS.length - have.length, sale: number[] = [];
+  const off = (i: number) => legMiles(PORTS[c.port], PORTS[i]);
+  while (sale.length < (left === 4 ? 4 : 3)) {
+    const next = PORTS.map((_, i) => i).filter((i) => !have.includes(i) && have.some((k) => legMiles(PORTS[k], PORTS[i]) < FAR));
+    if (!next.length) break;
+    const nearest = next.reduce((a, i) => (off(i) < off(a) ? i : a));
+    have.push(nearest);
+    sale.push(nearest);
+  }
+  return sale;
+}
 /** Buy it. Work to those ports comes with the next contracts. */
 export function buyChart(c: Career) {
   const ports = chartFor(c);
@@ -213,7 +225,6 @@ export function wait(c: Career, seconds: number) {
   if (Math.floor(c.clock / DAY) > today) survey(c);
 }
 
-const KEY = 'fairwind-career';
 const sound = (b: Spec) =>
   typeof b.name === 'string' && b.name.length <= 24 && [b.paint, b.canvas].every((c) => /^#[0-9a-f]{6}$/i.test(c)) &&
   (Object.keys(LIMITS) as (keyof typeof LIMITS)[]).every((k) => Number.isFinite(b[k]) && b[k] >= LIMITS[k][0] && b[k] <= LIMITS[k][1]);
@@ -228,24 +239,26 @@ export function parse(text: string | null): Career | null {
     s.crew ??= 0;
     s.known ??= PORTS.map((_, i) => i); // before charts were sold, everyone had them all
     s.bought ??= [];
+    if (s.known.length === 0) s.known = [...HOME]; // a new career, whose world did not exist until now
+    s.world ??= 0;
     s.rep ??= 0; // and before anyone had heard of you
     if (s.day > 0) { // from before there was a clock
       s.clock ??= (s.day - 1) * DAY + MORNING;
       s.trips ??= s.day;
       delete s.day;
     }
-    const whole = [s.seed, s.clock, s.trips, s.money, s.port, s.rep, s.crew].every(Number.isInteger);
+    const whole = [s.seed, s.world, s.clock, s.trips, s.money, s.port, s.rep, s.crew].every(Number.isInteger);
     const parts = PARTS.every((n) => Number.isFinite(s.parts?.[n]) && s.parts[n] > 0 && s.parts[n] <= 1);
     const charts = [s.known, s.bought].every((l) => Array.isArray(l) && l.every((i) => Number.isInteger(i) && i >= 0 && i < PORTS.length)) && s.known.includes(s.port) && s.known.some((i: number) => i !== s.port);
-    return s.version === 1 && whole && charts && parts && sound(s.boat) && s.crew >= 0 && s.crew <= bunks(s.boat) && s.clock >= 0 && s.trips >= 0 && s.rep >= 0 && s.rep <= 100 && s.port >= 0 && s.port < PORTS.length ? s : null;
+    return s.version === 1 && whole && s.world >= 0 && s.world <= WORLDS && charts && parts && sound(s.boat) && s.crew >= 0 && s.crew <= bunks(s.boat) && s.clock >= 0 && s.trips >= 0 && s.rep >= 0 && s.rep <= 100 && s.port >= 0 && s.port < PORTS.length ? s : null;
   } catch {
     return null;
   }
 }
 export function load() {
-  try { return parse(localStorage.getItem(KEY)); } catch { return null; }
+  try { return parse(localStorage.getItem(SAVE)); } catch { return null; }
 }
 /** False when the browser refuses to store it. */
 export function save(c: Career) {
-  try { localStorage.setItem(KEY, JSON.stringify(c)); return true; } catch { return false; }
+  try { localStorage.setItem(SAVE, JSON.stringify(c)); return true; } catch { return false; }
 }

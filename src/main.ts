@@ -12,7 +12,7 @@ import { Ocean, Wake, skylight } from './ocean.ts';
 import { Boat, DEG, DT, type Design, Env, KN, LIMITS, MAX_RUDDER, PART_LABEL, type PartName, type Spec, build, compass, helm, newWater, reefName, wrap } from './sim.ts';
 import { Sights } from './sights.ts';
 import { Sound } from './sound.ts';
-import { PORTS, seabed } from './world.ts';
+import { PORTS, WORLDS, seabed } from './world.ts';
 
 const $ = (id: string) => document.getElementById(id)!;
 const clamp = THREE.MathUtils.clamp;
@@ -237,7 +237,9 @@ function endDrawing() {
 let started = !!saved; // whether there is a career to go back to
 $('commission').addEventListener('click', () => {
   career = newCareer(Math.floor(Math.random() * 1e9), drawn(), ($('p-gps') as HTMLInputElement).checked);
-  started = true;
+  // A new world, which is made as the page loads. Its ports are not known until then.
+  if (save({ ...career, world: 1 + Math.floor(Math.random() * WORLDS), known: [] })) return location.reload();
+  started = true; // nowhere to store it, so sail the world that is already here
   endDrawing();
 });
 $('keep').addEventListener('click', endDrawing);
@@ -283,6 +285,7 @@ const press: Record<string, () => void> = {
   KeyC: () => { view = (view + 1) % 3; },
   KeyN: () => { sound.toggle(); },
   KeyM: () => { $('chart').classList.toggle('big'); },
+  KeyL: () => { chart.names = !chart.names; },
   Escape: () => {
     if ($('chart').classList.contains('big')) return press.KeyM();
     held.clear();

@@ -13,7 +13,7 @@ Carry cargo and passengers between ports under sail. The sea and the wind are si
 - `src/squall.ts`: what a squall looks like, outside and in.
 - `src/ships.ts`: what other vessels look like.
 - `src/model.ts`: the boat you see, lofted from the hull lines in `sim.ts`.
-- `src/world.ts`: the map. Islands, reef, harbours, buoys. The ocean shader reads the same `SEA_MAP`.
+- `src/world.ts`: the map, drawn by hand or made up from a number. Islands, reefs, harbours, buoys. The ocean shader reads the same `SEA_MAP`.
 - `src/almanac.ts`: the clock, and the wind, forecast, daylight, fog and tide that follow it.
 - `src/job.ts`: the contract and how it ends.
 - `src/events.ts`: squalls, salvage and distress calls along the way. `src/sights.ts` draws them, and the lights at night.
@@ -64,7 +64,10 @@ Carry cargo and passengers between ports under sail. The sea and the wind are si
   - It is faster than you, so you escape by staying out of sight for 45 seconds, putting a bank too shallow for it in between, or lasting four minutes until it gives up.
   - Being caught costs the cargo, a fine equal to the pay, and 15 reputation. During a chase you cannot restart, and giving up counts as being caught.
   - It pays only if you are caught on fewer than about three trips in ten. In simulated daytime trips, boats that ignored the patrol were caught nearly half the time, and those that ran for the shallows about one time in seven.
-- **Charts.** You get work only between ports you have charts of. A career starts with charts of home and the nearest port. Every port sells one for 150 crowns that covers the three nearest ports you lack, which on this map is all the rest. Any harbour within 1.5 miles and in plain view when you tie up is added free. The chart is blank beyond the waters between the ports you know. Work to a port whose chart you just bought waits for the next contracts, so buying cannot reroll the day's. Careers from before this keep every chart.
+- **Charts.** You get work only between ports you have charts of. A career starts with charts of home and the nearest port. Every port sells one for 150 crowns that covers the three nearest ports you lack, or the last four. Any harbour within 1.5 miles and in plain view when you tie up is added free. The chart is blank beyond the waters between the ports you know. Work to a port whose chart you just bought waits for the next contracts, so buying cannot reroll the day's. Careers from before this keep every chart.
+- **Worlds.** Each new career gets one of 999 made-up worlds of 12 ports, and nobody pays for a trip over 3.5 miles. Careers from before this keep the hand-drawn map of five ports, which is world 0. The save holds only the world's number, so changing `invent()` or what it uses in `world.ts` redraws the map under saved careers. All 999 have been checked: every port can be reached in 4 m of water.
+  - About half the larger islands have a peninsula, some hooked at the end. They shelter the water behind them from the ocean swell, but the tide ignores them.
+  - Lighthouses show one to five flashes in white, red or green, since twelve flashes are too many to count.
 - **Reputation** opens better-paid work and falls faster than it rises.
 - **The ocean lies to the south-west.** Wind from there raises seas about twice as high as from anywhere else, and the islands shelter the water to their north-east. The forecast gives the wave height, and rough trips pay more. About one day in ten brings a storm, with seas of 5 to 6 m: well paid, forecast a day ahead, and usually worth waiting out. A deep, heavily ballasted boat is more likely to survive one, because it stays upright and its planking is thicker.
 - **Tide** is a stream only, with no rise and fall. It bends round the islands and turns about every 15 minutes of play, which is a real tide's six hours by the clock.

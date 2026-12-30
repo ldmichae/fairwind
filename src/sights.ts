@@ -6,9 +6,10 @@ import { ship } from './ships.ts';
 import { SquallView } from './squall.ts';
 import type { Vessel } from './traffic.ts';
 import { type Boat, DEG, type Env, newWater, wrap } from './sim.ts';
-import { MARKS } from './world.ts';
+import { lightOf, MARKS } from './world.ts';
 
 const mat = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.85 });
+const GLOW = { white: [1, 0.95, 0.8], red: [1, 0.12, 0.06], green: [0.12, 1, 0.35] } as const;
 const HOVER = { red: 2.4, green: 2.6, danger: 4, berth: 1.6 };
 
 function canvasTexture(w: number, h: number, paint: (g: CanvasRenderingContext2D) => void) {
@@ -160,10 +161,10 @@ export class Sights {
       lamp(2, 0.1, -0.5, 6, from <= 1 && from > -112, [1, 0.1, 0.06]);
       lamp(3, 0.1, 0.5, 6, from >= -1 && from < 112, [0.1, 1, 0.3]);
     }
-    // Each lighthouse flashes its own number of times, then rests, so you can tell which is which.
+    // Each lighthouse flashes its own number of times in its own colour, then rests, so you can tell which is which.
     this.towers.forEach((p, i) => {
-      const t = time % (6 + i * 1.2);
-      put(this.tall, i, p.x, p.y, p.z, t < (i + 1) * 1.2 && t % 1.2 < 0.45 ? need : 0, [1, 0.95, 0.8]);
+      const { flashes, colour } = lightOf(i), t = time % (4.8 + flashes * 1.2);
+      put(this.tall, i, p.x, p.y, p.z, t < flashes * 1.2 && t % 1.2 < 0.45 ? need : 0, GLOW[colour]);
     });
     const wet = b.swimmers;
     this.swimmers.forEach(({ figure, group }, i) => {

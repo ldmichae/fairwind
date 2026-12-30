@@ -1,35 +1,46 @@
 // The chart: land, shoals, buoys, ports, and where you are.
 import { type Boat, type Env } from './sim.ts';
-import { BANKS, HEIGHT, MARKS, PORTS, REEF, REEFS, SURVEYED, WORLD, seabed } from './world.ts';
+import { BANKS, HEIGHT, lightOf, MARKS, PORTS, type Port, REEF, REEFS, SEED, SURVEYED, WORLD, seabed } from './world.ts';
 
-// Crop the empty sea round the edges of the map.
-const VIEW = { x0: -400, z0: -4700, w: 6400 };
 const W = 560, H = 700, FINE = 2; // drawing units, and canvas pixels to each so the big chart stays sharp
-const K = W / VIEW.w;
-type Spot = { name: string; x: number; z: number };
+
+const BOLD = '600 17px "Segoe UI", sans-serif';
+
+function flashing(i: number) {
+  const { flashes, colour } = lightOf(i);
+  return `${flashes}${colour === 'white' ? '' : ` ${colour}`} flash${flashes > 1 ? 'es' : ''}`;
+}
 
 export class Chart {
   private g: CanvasRenderingContext2D;
   private base = document.createElement('canvas');
+  private words = document.createElement('canvas'); // names of ports, rocks and banks
+  names = true; // whether to show them, since they hide what is underneath
   private depths = document.createElement('canvas'); // the figures, too fine to read on the small chart
 
   private cover = document.createElement('canvas'); // blank paper over the waters you have no chart of
   private shown = '';
+  private view = { x0: -400, z0: -4700, k: W / 6400 }; // the corner, and drawing units to the metre. The hand-drawn map always fits
 
   constructor(canvas: HTMLCanvasElement) {
     this.base.width = canvas.width = W * FINE;
     this.base.height = canvas.height = H * FINE;
+    this.words.width = W * FINE;
+    this.words.height = H * FINE;
     this.g = canvas.getContext('2d')!;
     this.g.scale(FINE, FINE);
-    const g = this.base.getContext('2d')!, img = g.createImageData(canvas.width, canvas.height);
-    for (let v = 0; v < canvas.height; v++)
-      for (let u = 0; u < canvas.width; u++) {
-        const i = Math.round((VIEW.x0 + u / FINE / K - WORLD.x0) / WORLD.cell), j = Math.round((VIEW.z0 + v / FINE / K - WORLD.z0) / WORLD.cell);
-        const h = HEIGHT[j * WORLD.nx + i];
-        img.data.set(h > 0 ? [214, 196, 148, 255] : h > -2 ? [98, 158, 176, 255] : h > -5 ? [138, 188, 200, 255] : h > -10 ? [184, 214, 219, 255] : [226, 235, 232, 255], (v * canvas.width + u) * 4);
+  }
+
+  private paint(known: number[]) {
+    const { x0, z0, k } = this.view, { width, height } = this.base, g = this.base.getContext('2d')!, img = g.createImageData(width, height);
+    const cells = (at: number, n: number) => Math.min(n - 1, Math.max(0, Math.round(at / WORLD.cell))); // open sea past the edges
+    for (let v = 0; v < height; v++)
+      for (let u = 0; u < width; u++) {
+        const h = HEIGHT[cells(z0 + v / FINE / k - WORLD.z0, WORLD.nz) * WORLD.nx + cells(x0 + u / FINE / k - WORLD.x0, WORLD.nx)];
+        img.data.set(h > 0 ? [214, 196, 148, 255] : h > -2 ? [98, 158, 176, 255] : h > -5 ? [138, 188, 200, 255] : h > -10 ? [184, 214, 219, 255] : [226, 235, 232, 255], (v * width + u) * 4);
       }
     g.putImageData(img, 0, 0);
-    g.scale(FINE, FINE);
+    g.setTransform(FINE, 0, 0, FINE, 0, 0);
     const colour = { red: '#c4342a', green: '#1f8a50', danger: '#b98900', berth: '' };
     for (const m of MARKS) {
       if (m.kind === 'berth') continue;
@@ -48,21 +59,38 @@ export class Chart {
       g.moveTo(x, y - 4); g.lineTo(x, y + 4);
       g.stroke();
     }
+    this.name(known);
+    this.sound();
+  }
+
+  private name(known: number[]) {
+    const g = this.words.getContext('2d')!;
+    g.setTransform(FINE, 0, 0, FINE, 0, 0);
+    g.clearRect(0, 0, W, H);
     g.fillStyle = '#14242b';
-    g.font = '600 17px "Segoe UI", sans-serif';
     g.textAlign = 'center';
-    for (const p of PORTS) g.fillText(p.name, Math.min(W - 52, Math.max(56, this.x(p.x))), this.y(p.z) - 14);
+    for (const p of known.map((i) => PORTS[i])) {
+      const at = this.inland(p);
+      g.font = BOLD;
+      g.fillText(p.name, at.x, at.y);
+    }
     g.font = '14px "Segoe UI", sans-serif';
     for (const f of REEFS) g.fillText(f.name, this.x(f.x), this.y(f.z) - (f.buoys.length ? 38 : 10));
     g.font = 'italic 13px "Segoe UI", sans-serif';
     for (const b of BANKS) g.fillText(b.name, this.x(b.x), this.y(b.z) + 4);
-    this.sound();
   }
 
-  /** Blank out everything but the water between the ports you know, for as long as there are others. */
+  /** Draw the ports you know and the water between them, on blank paper for as long as there are others. */
   private survey(known: number[]) {
     if (this.shown === known.join()) return;
     this.shown = known.join();
+    if (SEED) {
+      // Move out to take in every port you know, and what lies round them.
+      const xs = known.map((i) => PORTS[i].x), zs = known.map((i) => PORTS[i].z), lo = (l: number[]) => Math.min(...l), hi = (l: number[]) => Math.max(...l);
+      const k = Math.min(W / 6400, W / (hi(xs) - lo(xs) + 2 * SURVEYED), H / (hi(zs) - lo(zs) + 2 * SURVEYED));
+      this.view = { k, x0: (lo(xs) + hi(xs) - W / k) / 2, z0: (lo(zs) + hi(zs) - H / k) / 2 };
+    }
+    this.paint(known);
     this.cover.width = W * FINE; // which also clears it
     this.cover.height = H * FINE;
     const g = this.cover.getContext('2d')!;
@@ -71,7 +99,7 @@ export class Chart {
       g.fillStyle = '#ece4cf';
       g.fillRect(0, 0, W, H);
       g.globalCompositeOperation = 'destination-out';
-      g.lineWidth = 2 * SURVEYED * K;
+      g.lineWidth = 2 * SURVEYED * this.view.k;
       g.lineCap = 'round';
       g.beginPath();
       for (const a of known) for (const b of known) if (a < b) {
@@ -88,7 +116,7 @@ export class Chart {
     g.textAlign = 'center';
     g.strokeStyle = '#14242b';
     g.lineWidth = 1;
-    const cx = 66, cy = 590, mile = 1852 * K;
+    const cx = 66, cy = 590, mile = 1852 * this.view.k;
     g.beginPath();
     for (let a = 0; a < 360; a += 10) {
       const s = Math.sin((a * Math.PI) / 180), c = -Math.cos((a * Math.PI) / 180), from = a % 90 ? (a % 30 ? 33 : 28) : 0;
@@ -101,14 +129,14 @@ export class Chart {
     for (const [t, x, y] of [['000', 0, -43], ['090', 52, 5], ['180', 0, 53], ['270', -52, 5], ['1 mile', mile / 2 - 50, 82]] as const) g.fillText(t, cx + x, cy + y);
   }
 
-  private x(x: number) { return (x - VIEW.x0) * K; }
-  private y(z: number) { return (z - VIEW.z0) * K; }
+  private x(x: number) { return (x - this.view.x0) * this.view.k; }
+  private y(z: number) { return (z - this.view.z0) * this.view.k; }
 
   /** Depths in metres. Each figure is the shallowest water round about, set down where it was found, as on a real chart. */
   private sound() {
     this.depths.width = W * FINE;
     this.depths.height = H * FINE;
-    const g = this.depths.getContext('2d')!, STEP = 34;
+    const g = this.depths.getContext('2d')!, STEP = 34, { x0, z0, k } = this.view;
     g.scale(FINE, FINE);
     g.fillStyle = '#33505c';
     g.font = '10px "Segoe UI", sans-serif';
@@ -118,7 +146,7 @@ export class Chart {
     for (let v = 0; v < H; v += STEP) for (let u = 0; u < W; u += STEP) {
       const best = { x: 0, y: 0, h: -99 };
       for (let j = 2; j < STEP; j += 1.5) for (let i = 2; i < STEP; i += 1.5) {
-        const X = VIEW.x0 + (u + i) / K, Z = VIEW.z0 + (v + j) / K, h = seabed.ground(X, Z);
+        const X = x0 + (u + i) / k, Z = z0 + (v + j) / k, h = seabed.ground(X, Z);
         if (h > best.h && h < -0.05 && !land(X, Z)) Object.assign(best, { x: u + i, y: v + j, h });
       }
       if (best.h > -99) found.push(best);
@@ -134,12 +162,12 @@ export class Chart {
 
   /** Arrows for the tidal stream, longer where it runs harder. */
   private tide(kn: number) {
-    const { g } = this, s = { x: 0, z: 0 };
+    const { g } = this, { x0, z0, k } = this.view, s = { x: 0, z: 0 };
     g.strokeStyle = 'rgb(20 80 120 / .55)';
     g.lineWidth = 1.5;
     g.beginPath();
     for (let u = 22; u < W; u += 44) for (let v = 22; v < H; v += 44) {
-      seabed.stream(VIEW.x0 + u / K, VIEW.z0 + v / K, s);
+      seabed.stream(x0 + u / k, z0 + v / k, s);
       const dx = s.x * kn * 12, dy = s.z * kn * 12, l = Math.hypot(dx, dy);
       if (l < 3) continue;
       const x = u + dx / 2, y = v + dy / 2, c = 4 / l;
@@ -152,37 +180,52 @@ export class Chart {
     g.stroke();
   }
 
+  /** Where to write a port's name: on the land side of its berth, clear of the way in. */
+  private inland(p: Port) {
+    this.g.font = BOLD;
+    const half = this.g.measureText(`From ${p.name}`).width / 2 + 7, tall = 21, RING = 12;
+    const d = Math.min((half + RING) / Math.abs(p.ux), (tall + RING) / Math.abs(p.uz));
+    return { x: Math.min(W - half - 4, Math.max(half + 4, this.x(p.x) - p.ux * d)), y: Math.min(H - tall - 4, Math.max(tall + 4, this.y(p.z) - p.uz * d)) - 1 };
+  }
+
   /** Ring a port and put a coloured label over its plain name. */
-  private port(p: Spot, word: string, colour: string) {
+  private port(p: Port, word: string, colour: string) {
     const { g } = this, x = this.x(p.x), y = this.y(p.z), text = `${word} ${p.name}`;
     g.strokeStyle = g.fillStyle = colour;
     g.lineWidth = 3;
     g.beginPath();
     g.arc(x, y, 9, 0, 7);
     g.stroke();
-    g.font = '600 17px "Segoe UI", sans-serif';
+    if (!this.names) return;
+    const at = this.inland(p);
+    g.font = BOLD;
     g.textAlign = 'center';
-    const half = g.measureText(text).width / 2 + 7, mid = Math.min(W - half - 4, Math.max(half + 4, x));
-    g.fillRect(mid - half, y - 33, half * 2, 25);
+    const half = g.measureText(text).width / 2 + 7;
+    g.fillRect(at.x - half, at.y - 19, half * 2, 25);
     g.fillStyle = '#fff';
-    g.fillText(text, mid, y - 14);
+    g.fillText(text, at.x, at.y);
   }
 
   /** Without `gps` the chart is only paper: no boat, and nothing that gives your place away. */
-  draw(b: Boat, env: Env, from: Spot, to: Spot | undefined, big: boolean, gps: boolean, known: number[]) {
+  draw(b: Boat, env: Env, from: Port, to: Port | undefined, big: boolean, gps: boolean, known: number[]) {
     const { g } = this;
+    this.survey(known);
     g.drawImage(this.base, 0, 0, W, H);
+    if (this.names) g.drawImage(this.words, 0, 0, W, H);
     if (big) {
       g.drawImage(this.depths, 0, 0, W, H);
       if (env.tideKn) this.tide(env.tideKn);
     }
-    this.survey(known);
     g.drawImage(this.cover, 0, 0, W, H);
-    if (big) {
+    if (big && this.names) {
       g.fillStyle = '#14242b';
       g.font = '14px "Segoe UI", sans-serif';
       g.textAlign = 'center';
-      PORTS.forEach((p, i) => known.includes(i) && g.fillText(i ? `${i + 1} flashes` : '1 flash', Math.min(W - 36, Math.max(36, this.x(p.x))), this.y(p.z) + 25));
+      for (const i of known) {
+        const at = this.inland(PORTS[i]);
+        g.font = '14px "Segoe UI", sans-serif';
+        g.fillText(flashing(i), at.x, at.y + 20);
+      }
     }
     this.port(from, 'From', '#1d5f8a');
     if (to) this.port(to, 'To', '#b3431f');
