@@ -1,4 +1,5 @@
 // The chart: land, shoals, buoys, ports, and where you are.
+import type { Entry } from './logbook.ts';
 import { type Boat, type Env } from './sim.ts';
 import { BANKS, HEIGHT, lightOf, MARKS, PORTS, type Port, REEF, REEFS, SEED, SURVEYED, WORLD, seabed } from './world.ts';
 
@@ -206,8 +207,27 @@ export class Chart {
     g.fillText(text, at.x, at.y);
   }
 
+  /** Pencil lines from entry to entry in the log, which is where you ought to be and not where you are. */
+  private plot(log: Entry[], times: boolean) {
+    const { g } = this;
+    g.strokeStyle = g.fillStyle = '#5b2a86';
+    g.lineWidth = 2;
+    g.beginPath();
+    for (const e of log) g.lineTo(this.x(e.x), this.y(e.z));
+    for (const e of log.slice(1)) {
+      const x = this.x(e.x), y = this.y(e.z);
+      g.moveTo(x + 4, y);
+      g.arc(x, y, 4, 0, 7);
+    }
+    g.stroke();
+    if (!times) return;
+    g.font = '600 12px "Segoe UI", sans-serif';
+    g.textAlign = 'left';
+    for (const e of log.slice(1)) g.fillText(e.at, Math.min(W - 36, this.x(e.x) + 8), this.y(e.z) - 6);
+  }
+
   /** Without `gps` the chart is only paper: no boat, and nothing that gives your place away. */
-  draw(b: Boat, env: Env, from: Port, to: Port | undefined, big: boolean, gps: boolean, known: number[]) {
+  draw(b: Boat, env: Env, from: Port, to: Port | undefined, big: boolean, gps: boolean, known: number[], log: Entry[]) {
     const { g } = this;
     this.survey(known);
     g.drawImage(this.base, 0, 0, W, H);
@@ -229,6 +249,7 @@ export class Chart {
     }
     this.port(from, 'From', '#1d5f8a');
     if (to) this.port(to, 'To', '#b3431f');
+    this.plot(log, big && this.names);
     const mark = (x: number, y: number, a: number, colour: string, path: [number, number][]) => {
       g.save();
       g.translate(x, y);

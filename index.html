@@ -11,7 +11,15 @@
   canvas { display: block; }
   .panel { color-scheme: dark; position: fixed; background: rgb(12 28 36 / .74); border-radius: 6px; padding: 14px 16px; }
   #gauges { left: 16px; bottom: 16px; display: flex; gap: 18px; align-items: center; }
-  #gauges svg { width: 170px; height: 170px; }
+  #gauges svg { width: 210px; height: 224px; }
+  #g-card text { fill: #a9bcc2; font-size: 13px; text-anchor: middle; }
+  #g-card .point { fill: #f2f1ea; font-size: 18px; font-weight: 700; }
+  #log-book { left: 16px; top: 16px; width: 240px; max-height: calc(100vh - 340px); overflow: auto; }
+  #log-book h2 { font-size: 16px; margin: 0 0 6px; }
+  #log-book p { margin: 8px 0 0; color: #a9bcc2; }
+  #log-book table { width: 100%; border-spacing: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  #log-book th { font-weight: 400; color: #a9bcc2; }
+  #log-book :is(th, td):first-child { text-align: left; }
   #speed { font-size: 44px; line-height: 1; font-weight: 600; }
   #speed small { font-size: 15px; font-weight: 400; }
   dl { margin: 10px 0 0; display: grid; grid-template-columns: auto auto; gap: 2px 14px; }
@@ -97,6 +105,11 @@
 </head>
 <body>
 <div class="panel" id="chart"><canvas role="img" aria-label="Chart of the ports you know and the waters between them"></canvas></div>
+<section class="panel" id="log-book" aria-labelledby="log-title" hidden>
+  <h2 id="log-title">Log</h2>
+  <table><thead><tr><th scope="col">Time</th><th scope="col">Heading</th><th scope="col">Run</th></tr></thead><tbody id="log-rows"></tbody></table>
+  <p>Press R to record. The chart joins your entries by compass and distance run, not counting tide or leeway.</p>
+</section>
 <details class="panel" id="keys">
   <summary>Controls</summary>
   <table>
@@ -114,6 +127,7 @@
     <tr><td>P (hold)</td><td>Pump water out</td></tr>
     <tr><td>C, drag, wheel</td><td>Camera</td></tr>
     <tr><td>M</td><td>Large chart on / off</td></tr>
+    <tr><td>R</td><td>Record in the log and plot it</td></tr>
     <tr><td>L</td><td>Names on the chart on / off</td></tr>
     <tr><td>N</td><td>Sound on / off</td></tr>
     <tr><td>Esc</td><td>Pause, restart or give up</td></tr>
@@ -149,7 +163,12 @@
 </section>
 
 <section class="panel" id="gauges" aria-label="Instruments">
-  <svg viewBox="-100 -100 200 200" role="img" aria-label="Apparent wind and sail angles, bow up">
+  <svg viewBox="-124 -140 248 264" role="img" aria-label="Compass, apparent wind and sail angles, bow up">
+    <g id="g-card">
+      <circle r="98" fill="none" stroke="#a9bcc2" stroke-width="8" pathLength="36" stroke-dasharray=".1 .9" stroke-dashoffset=".05"/>
+      <text y="-107" transform="rotate(0)" class="point">N</text><text y="-107" transform="rotate(30)">3</text><text y="-107" transform="rotate(60)">6</text><text y="-107" transform="rotate(90)" class="point">E</text><text y="-107" transform="rotate(120)">12</text><text y="-107" transform="rotate(150)">15</text><text y="-107" transform="rotate(180)" class="point">S</text><text y="-107" transform="rotate(210)">21</text><text y="-107" transform="rotate(240)">24</text><text y="-107" transform="rotate(270)" class="point">W</text><text y="-107" transform="rotate(300)">30</text><text y="-107" transform="rotate(330)">33</text>
+    </g>
+    <path d="M0 -125 L-6 -139 H6Z" fill="#ff9c80"/>
     <circle r="92" fill="none" stroke="#a9bcc2" stroke-opacity=".5"/>
     <path d="M0 0 L-59 -70 A92 92 0 0 1 59 -70Z" fill="#c8503c" fill-opacity=".28"/>
     <path d="M0 -58 C20 -30 20 20 13 48 H-13 C-20 20 -20 -30 0 -58Z" fill="none" stroke="#f2f1ea" stroke-width="2"/>
@@ -163,6 +182,7 @@
     <dl>
       <dt class="fix">Over ground</dt><dd class="fix" id="sog"></dd>
       <dt>Heading</dt><dd id="hdg"></dd>
+      <dt>Distance run</dt><dd id="run"></dd>
       <dt>Depth</dt><dd id="depth"></dd>
       <dt>Heel</dt><dd id="heel"></dd>
       <dt>Wind felt</dt><dd id="aws"></dd>

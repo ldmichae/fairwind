@@ -16,6 +16,7 @@ Carry cargo and passengers between ports under sail. The sea and the wind are si
 - `src/world.ts`: the map, drawn by hand or made up from a number. Islands, reefs, harbours, buoys. The ocean shader reads the same `SEA_MAP`.
 - `src/almanac.ts`: the clock, and the wind, forecast, daylight, fog and tide that follow it.
 - `src/job.ts`: the contract and how it ends.
+- `src/logbook.ts`: distance run, and the log you keep and plot.
 - `src/events.ts`: squalls, salvage and distress calls along the way. `src/sights.ts` draws them, and the lights at night.
 - `src/traffic.ts`: ferries, coasters, trawlers and the patrol.
 - `src/harbour.ts`: the shipping yard off each quay, and the fines for hitting things in it.
@@ -46,6 +47,7 @@ Carry cargo and passengers between ports under sail. The sea and the wind are si
   - There is always a poor, easy job on offer, so a broke player with a tired boat is never stuck.
 - **Something every three minutes or so.** A squall to dodge or reef for, salvage to pick up, or a yacht to rescue, all optional detours against the clock. Nothing announces them, on screen or on the chart: keeping a lookout is the skipper's job. A squall is a bank of dark cloud trailing rain, with lightning in the stronger ones (for show: it never strikes the boat), a yacht in trouble sends up red flares, and salvage flies an orange flag.
 - **Navigation is part of the game.** By default the chart never shows where you are, and nothing else on screen gives it away: you have a compass, a log, a clock and landmarks. Showing your position is a choice made once, when a career starts.
+- **The log is dead reckoning.** R records the time, heading and distance run, and joins the entries up on the chart. It starts afresh at each quay and knows only the compass and the speed through the water, so tide and leeway put it wrong, and the plot stops at your last entry.
 - **The bottom is there to be read.** Banks, gaps and lone unmarked rocks lie across most of the direct lines. The chart's figures are the shallowest water nearby and there is no rise of tide, so what it says can be trusted.
 - **Traffic never gives way**, apart from the patrol when it is chasing you. Not what the rule book says, but more fun. Ships carry proper lights at night.
 - **Harbours are crowded.** Moored craft lie scattered round each berth from shore to shore, with one winding way in about 30 m wide, and two working boats cross it. The layout changes with the clock, but a restart meets the same one.

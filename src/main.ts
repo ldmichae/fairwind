@@ -7,6 +7,7 @@ import { Events } from './events.ts';
 import { type Contract, Job, depart, legMiles, steady } from './job.ts';
 import { Harbour } from './harbour.ts';
 import { Land, fog } from './land.ts';
+import { Logbook } from './logbook.ts';
 import { BoatModel } from './model.ts';
 import { Ocean, Wake, skylight } from './ocean.ts';
 import { Boat, DEG, DT, type Design, Env, KN, LIMITS, MAX_RUDDER, PART_LABEL, type PartName, type Spec, build, compass, helm, newWater, reefName, wrap } from './sim.ts';
@@ -32,6 +33,8 @@ let design = build(career.boat);
 let boat = new Boat(undefined, design);
 let job: Job | null = null; // null when sailing for fun
 let harbour = new Harbour(0);
+let logbook = new Logbook(PORTS[career.port], '', 0);
+let logged = -9; // when you last wrote in it, by the boat's clock
 let hold: number | null = null; // heading being held
 let steered = -9; // when you last steered, by the boat's clock
 
@@ -124,8 +127,11 @@ function launch() {
   depart(boat, PORTS[career.port], env);
   harbour = new Harbour(career.seed + career.clock); // the same yard for a restart
   harbour.update(0, boat);
+  logbook = new Logbook(boat.pos, hhmm(career.clock), boat.heading);
+  logged = -9;
+  showLog();
   hold = null;
-  $('chart').classList.remove('big');
+  bigChart(false);
   wake.clear();
   if (!plan.open) camYaw = boat.heading;
 }
@@ -273,6 +279,16 @@ function reefKey(code: string) {
   boat.order(sail, reef);
   picked = null;
 }
+/** The log lies open beside the large chart. */
+function bigChart(on: boolean) {
+  $('chart').classList.toggle('big', on);
+  $('log-book').hidden = !on;
+}
+const degrees = (a: number) => `${String(Math.round(a / DEG) % 360).padStart(3, '0')}°`;
+const ran = (m: number) => `${(m / 1852).toFixed(2)} mi`;
+function showLog() {
+  $('log-rows').replaceChildren(...logbook.entries.toReversed().map((e) => el('tr', '', el('td', e.at), el('td', degrees(e.heading)), el('td', ran(e.run)))));
+}
 const press: Record<string, () => void> = {
   KeyH: () => { hold = hold === null ? boat.heading : null; },
   KeyT: () => { boat.autoTrim = !boat.autoTrim; },
@@ -284,7 +300,13 @@ const press: Record<string, () => void> = {
   KeyX: () => boat.stopOrResume(),
   KeyC: () => { view = (view + 1) % 3; },
   KeyN: () => { sound.toggle(); },
-  KeyM: () => { $('chart').classList.toggle('big'); },
+  KeyM: () => bigChart(!$('chart').classList.contains('big')),
+  KeyR: () => {
+    if (boat.sunk) return;
+    logbook.record(hhmm(career.clock + boat.time), boat.heading);
+    logged = boat.time;
+    showLog();
+  },
   KeyL: () => { chart.names = !chart.names; },
   Escape: () => {
     if ($('chart').classList.contains('big')) return press.KeyM();
@@ -558,6 +580,7 @@ function hint(): string {
   if (sail) return `${PART_LABEL[sail]}: F for full, 1 for ${sail === 'main' ? 'one reef, 2 for two reefs' : 'one reef'}, 0 for down.`;
   const heel = Math.abs(boat.heel) / DEG, off = Math.abs(boat.aw.angle) / DEG;
   if (heel > 70) return 'Knocked down. Hang on.';
+  if (boat.time - logged < 3) { const e = logbook.entries.at(-1)!; return `Logged at ${e.at}: heading ${degrees(e.heading)}, ${ran(e.run)} run.`; }
   const wet = boat.swimmers[0]?.swim;
   if (wet) {
     const dx = wet.x - boat.pos.x, dz = wet.z - boat.pos.z, off = wrap(Math.atan2(dx, -dz) - boat.heading) / DEG, side = off < 0 ? 'port' : 'starboard', a = Math.abs(off), far = Math.hypot(dx, dz);
@@ -602,7 +625,9 @@ function instruments() {
   $('depth').classList.toggle('bad', water < design.spec.draft + 1.5);
   text('sog', `${(Math.hypot(boat.vel.x, boat.vel.z) / KN).toFixed(1)} kn`);
   text('sound', sound.muted ? 'Off' : 'On');
-  text('hdg', `${String(Math.round(boat.heading / DEG) % 360).padStart(3, '0')}°`);
+  text('hdg', degrees(boat.heading));
+  text('run', ran(logbook.run));
+  turn('g-card', 0, -boat.heading);
   text('heel', heel ? `${Math.abs(heel)}° ${heel < 0 ? 'port' : 'stbd'}` : '0°');
   text('aws', `${(boat.aw.speed / KN).toFixed(0)} kn`);
   const gone = boat.parts.rig.health === 0;
@@ -670,6 +695,7 @@ renderer.setAnimationLoop((now) => {
     control(DT);
     env.update(DT, boat.pos.x, boat.pos.z);
     boat.step(DT, env);
+    if (!boat.sunk) logbook.update(DT, boat.heading, boat.speed);
     const bump = harbour.update(DT, boat);
     if (bump) sound.bump(Math.min(1, bump.fine / 60));
     if (bump && job?.status === 'sailing') {
@@ -707,7 +733,7 @@ renderer.setAnimationLoop((now) => {
   condition(dt);
   instruments();
   contract();
-  chart.draw(boat, env, job?.c.from ?? PORTS[career.port], job?.c.to, $('chart').classList.contains('big'), career.gps, [...career.known, ...career.bought]);
+  chart.draw(boat, env, job?.c.from ?? PORTS[career.port], job?.c.to, $('chart').classList.contains('big'), career.gps, [...career.known, ...career.bought], logbook.entries);
   if ((boat.sunk || (job && job.status !== 'sailing')) && !lost.open && !brief.open) showEnd();
   renderer.render(scene, camera);
 });
