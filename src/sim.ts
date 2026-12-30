@@ -1,6 +1,7 @@
 // Wind, waves and boat physics. No rendering, no DOM.
 // World: x east, y up, z south. Boat: x forward, y up, z starboard, origin amidships on the design waterline.
 import { Quaternion, Vector3 } from 'three';
+import { type Hand, assign, hand, jobOf, lasts, peril, walk } from './crew.ts';
 
 export const KN = 0.514444;
 export const DEG = Math.PI / 180;
@@ -320,7 +321,10 @@ function foil(wx: number, wz: number, delta: number, k: number, polar: Polar) {
 
 export type Sail = {
   area: number; x: number; y: number; min: number; max: number; reefs: readonly number[];
-  reef: number; // index into reefs
+  reef: number; // index into reefs: what you asked for
+  up: number; // how much of the sail is set, 0..1, which follows as fast as the crew can work
+  team: number; // how many are working on it
+  eta: number | null; // seconds until it is as asked, Infinity while nobody can work on it, null while it waits its turn
   sheet: number; // widest angle the sheet allows, radians
   angle: number; // where the sail is now, + to starboard
   free: number; // where it would stream if let go
@@ -343,6 +347,13 @@ const TIGHT = 0.95; // a hull at least this sound does not leak
 const PUMP = 0.008; // m3/s
 const HOLE = 0.03; // m2 of leak in a wrecked hull
 const PINNED = 15; // seconds
+const OARS = { push: 700, speed: 2.2, arm: 3.6 }; // N from a standstill, m/s at which the blades no longer bite, m between the two sides
+/** Seconds to take in a whole sail in a calm, and how many times longer it takes to tie in a reef or to hoist. */
+const CREW = { main: 10, jib: 7, reef: 3, hoist: 1.6, worst: 10 };
+/** How many times faster this many hands are than one: they get in each other's way. */
+const TEAM = [0, 1, 1.6, 2, 2.3];
+/** To pick someone up: metres from the hull, knots through the water, and seconds to haul them in. */
+export const REACH = { near: 5, kn: 2.5, hold: 2 };
 const SWUNG = 5.8; // kg moving with each m2 of mainsail in a gybe, two thirds of it air
 const HATCH = { x: -1.6, y: 1.35, area: 0.12 };
 
@@ -357,8 +368,8 @@ export class Boat {
   om = new Vector3(); // angular velocity, boat axes
   rudder = 0; // radians, + turns to starboard
   autoTrim = true;
-  main: Sail = { area: 26, x: -1, y: 5.6, min: 3 * DEG, max: 85 * DEG, reefs: [1, 0.7, 0.42, 0], reef: 0, sheet: 0.3, angle: 0, free: 0, aoa: 0 };
-  jib: Sail = { area: 24, x: 2.6, y: 4.9, min: 9 * DEG, max: 80 * DEG, reefs: [1, 0.6, 0], reef: 0, sheet: 0.3, angle: 0, free: 0, aoa: 0 };
+  main: Sail = { area: 26, x: -1, y: 5.6, min: 3 * DEG, max: 85 * DEG, reefs: [1, 0.7, 0.42, 0], reef: 0, up: 1, team: 0, eta: null, sheet: 0.3, angle: 0, free: 0, aoa: 0 };
+  jib: Sail = { area: 24, x: 2.6, y: 4.9, min: 9 * DEG, max: 80 * DEG, reefs: [1, 0.6, 0], reef: 0, up: 1, team: 0, eta: null, sheet: 0.3, angle: 0, free: 0, aoa: 0 };
   // Instruments, refreshed every step
   aw = { speed: 0, angle: 0 }; // apparent wind; angle it comes from, + starboard
   speed = 0; // through the water, m/s, + ahead
@@ -372,6 +383,16 @@ export class Boat {
   time = 0;
   log: { t: number; text: string }[] = []; // what went wrong, in order
   pumping = false;
+  hands = 1; // people, in the water or out of it: you, and whoever you have hired
+  crew: Hand[] = [hand('helm')]; // the same people, you first
+  lost = 0; // deckhands who were not picked up in time
+  steering = false; // you want the tiller now, whatever else there is to do
+  shout = ''; // news of the crew, for whoever passes it on
+  luck = Math.random;
+  private loose = 0; // rudder angle with nobody at the tiller
+  private grab = 0; // seconds alongside someone in the water
+  hauling: Sail[] = []; // sails to be set, reefed or taken in, in the order you asked
+  oars = { ahead: 0, turn: 0 }; // -1..1 each, + ahead and + to starboard. They work only with no sail up
   flood = 0; // m3 of water aboard
   leaked = { hull: 0, hatch: 0 }; // m3 that came in each way
   filledBy: 'hull' | 'hatch' | null = null; // what got the first few tonnes in, which is what lost her
@@ -413,6 +434,14 @@ export class Boat {
   }
 
   get heading() { return (Math.atan2(this.f.x, -this.f.z) + 2 * Math.PI) % (2 * Math.PI); }
+  /** No sail up, by choice or because the mast has gone. */
+  get bare() { return this.parts.rig.health === 0 || [this.main, this.jib].every((s) => s.up === 0); }
+  /** There is water to pump, and you have asked for it. */
+  get wantsPump() { return this.pumping && this.flood > 0 && this.parts.pump.health > 0; }
+  private at(...jobs: Hand['job'][]) { return this.crew.reduce((n, h) => n + +(h.there && !h.swim && jobs.includes(h.job)), 0); }
+  get helmed() { return this.at('helm') > 0; }
+  get rowers() { return this.at('aft', 'fore'); }
+  get swimmers() { return this.crew.filter((h) => h.swim); }
   /** + to starboard, up to +-180 degrees */
   get heel() { return Math.atan2(-this.r.y, this.u.y); }
 
@@ -423,6 +452,9 @@ export class Boat {
   }
 
   private note(text: string) { if (!this.sunk) this.log.push({ t: this.time, text }); }
+
+  /** Deckhands who will not be coming home, if the trip ends now. A sinking crew takes to the raft together. */
+  get missing() { return this.lost + (this.sunk ? 0 : this.swimmers.length); }
 
   private strain(name: PartName, load: number, dt: number, broke: () => string) {
     const p = this.parts[name];
@@ -459,17 +491,18 @@ export class Boat {
     }
   }
 
-  /** Pushed clear of something solid that is moving at (vx, vz). `what` is null while still in contact. */
+  /** Pushed clear of something solid that is moving at (vx, vz). `what` is null while still in contact. Returns how fast they met. */
   shove(nx: number, nz: number, depth: number, vx: number, vz: number, what: string | null) {
     this.pos.x += nx * depth;
     this.pos.z += nz * depth;
     const into = (vx - this.vel.x) * nx + (vz - this.vel.z) * nz;
-    if (into <= 0) return;
+    if (into <= 0) return 0;
     this.vel.x += nx * into * 1.2;
     this.vel.z += nz * into * 1.2;
-    if (!what) return;
+    if (!what) return into;
     this.note(`${what} at ${(into / KN).toFixed(1)} kn`);
     this.damage('hull', 0.022 * into * into, () => 'Hull broken open in the collision');
+    return into;
   }
 
   /** Water in through the hull and hatch, out through the pump. */
@@ -495,13 +528,75 @@ export class Boat {
     this.leaked.hull += hull;
     this.leaked.hatch += hatch;
     const pump = this.parts.pump.health;
-    const out = this.pumping && this.flood > 0 && pump > 0 ? PUMP * (0.4 + 0.6 * pump) * dt : 0;
+    const out = this.wantsPump && this.at('pump') ? PUMP * (0.4 + 0.6 * pump) * dt : 0;
     if (out) this.damage('pump', dt / PUMP_LIFE, () => 'The pump gave out');
     this.flood = Math.max(0, this.flood + hull + hatch - out);
     if (this.flood > 3) this.filledBy ??= this.leaked.hull > this.leaked.hatch ? 'hull' : 'hatch';
     if (!this.sunk && this.pos.y < env.water(this.pos.x, this.pos.z, spot).y - 2.5 && this.submerged > 0.99) {
       this.note('Sank');
       this.sunk = true;
+    }
+  }
+
+  /** Everyone goes about their work: the sails, the pump, the oars and the tiller. */
+  private work(dt: number, env: Env) {
+    while (this.crew.length < this.hands) this.crew.push(hand('rest'));
+    this.crew.length = this.hands;
+    const todo = (s: Sail) => this.parts.rig.health > 0 && s.up !== s.reefs[s.reef];
+    this.hauling = this.hauling.filter(todo);
+    for (const s of [this.main, this.jib]) if (todo(s) && !this.hauling.includes(s)) this.hauling.push(s);
+    const lean = Math.abs(this.heel) / DEG, sea = env.hs * (env.seabed?.shelter(this.pos.x, this.pos.z, env.swell) ?? 1);
+    assign(this);
+    walk(this, dt, lean, sea);
+    this.overboard(dt, env, lean, sea);
+    this.hauling.forEach((s, i) => {
+      const job = jobOf(this, s);
+      s.team = this.at(job);
+      if (i && !this.crew.some((h) => h.job === job && !h.swim)) { s.eta = null; return; }
+      const goal = s.reefs[s.reef], full = clamp((s.aoa / DEG - 5) / 10, 0, 1); // 0 when it flaps, 1 when it pulls
+      const toil = (1 + (this.aw.speed / KN / 32) ** 2) * (1 + 0.12 * sea) * (1 + Math.max(0, lean - 15) / 20) * (1 + full * Math.min(1, s.up * 3));
+      const whole = (s === this.main ? CREW.main : CREW.jib) * this.design.rig * (goal > s.up ? CREW.hoist : goal > 0 ? CREW.reef : 1) * Math.min(CREW.worst, toil);
+      const pace = lean > 60 ? 0 : TEAM[s.team] / whole; // on her side, you can only hang on
+      s.eta = Math.abs(goal - s.up) / pace;
+      s.up = goal > s.up ? Math.min(goal, s.up + pace * dt) : Math.max(goal, s.up - pace * dt);
+    });
+  }
+
+  /** Over the low side. It never happens to you, or there would be nobody to turn back. */
+  private fall(h: Hand) {
+    if (h === this.crew[0] || h.swim || this.sunk) return;
+    const low = this.heel > 0 ? 1 : -1;
+    this.arm(h.x * this.design.long, 0, low * (this.design.halfBeam(h.x) + 1), at).add(this.pos);
+    h.swim = { x: at.x, z: at.z, time: 0 };
+    h.there = false;
+    this.shout = 'Man overboard! A deckhand has gone over the side. Turn back and stop beside them.';
+    this.note('A deckhand went overboard');
+  }
+
+  private overboard(dt: number, env: Env, lean: number, sea: number) {
+    for (const h of this.crew) if (!h.swim && this.luck() < peril(h, lean, this.parts.hull.load) * dt) this.fall(h);
+    let beside: Hand | null = null;
+    for (const h of this.swimmers) {
+      const s = h.swim!;
+      s.time += dt;
+      s.x += env.cx * dt;
+      s.z += env.cz * dt;
+      const dx = s.x - this.pos.x, dz = s.z - this.pos.z, half = this.design.spec.length / 2, along = clamp(dx * this.f.x + dz * this.f.z, -half, half);
+      if (Math.hypot(dx - along * this.f.x, dz - along * this.f.z) < REACH.near && Math.hypot(this.vel.x - env.cx, this.vel.z - env.cz) < REACH.kn * KN) beside ??= h;
+      else if (s.time > lasts(sea)) {
+        this.crew.splice(this.crew.indexOf(h), 1);
+        this.hands--;
+        this.lost++;
+        this.shout = 'You were too late. The deckhand in the water is gone.';
+        this.note('A deckhand was lost');
+      }
+    }
+    this.grab = beside && !this.sunk ? this.grab + dt : 0;
+    if (beside && this.grab > REACH.hold) {
+      this.grab = 0;
+      Object.assign(beside, hand('rest'));
+      this.shout = 'You have them back aboard, cold and wet but safe.';
+      this.note('The deckhand was pulled out of the water');
     }
   }
 
@@ -526,7 +621,11 @@ export class Boat {
     const { f, u, r, F, T, vel, pos, parts, design } = this;
     const MASS = design.mass;
     if (this.time === 0) pos.y += env.water(pos.x, pos.z, spot).y; // launch onto the sea, not into it
+    if (this.time === 0) for (const s of [this.main, this.jib]) s.up = s.reefs[s.reef]; // set before casting off
     this.time += dt;
+    this.work(dt, env);
+    if (this.helmed) this.loose = this.rudder;
+    else this.rudder = this.loose -= this.loose * Math.min(1, dt * 1.5); // left alone it trails
     if (parts.rudder.health === 0) this.rudder = this.jam;
     this.leak(dt, env);
     F.set(0, -MASS * G, 0);
@@ -616,6 +715,12 @@ export class Boat {
     this.pushBody(-Math.sign(this.speed) * (wet * (design.friction * (20 * s * s + 30 * s) * (1 - 0.4 * p) + wall * (1 - p)) + 0.045 * heavy * G * p), 0, at);
     if (p > 0) this.push(0, 0.3 * heavy * G * p, 0, this.arm(design.long, 0, 0, at)); // lifts her, bow first
 
+    if (this.bare && !this.sunk) {
+      const { ahead, turn } = this.oars, push = OARS.push * TEAM[this.rowers];
+      this.pushBody(ahead * push * clamp(1 - (Math.sign(ahead) * this.speed) / OARS.speed, 0, 1.5), 0, this.arm(0, 0, 0, at));
+      T.addScaledVector(u, -turn * push * OARS.arm * Math.max(0, 1 - (0.4 * s) / OARS.speed));
+    }
+
     // Keel and rudder
     const under = (x: number, y: number, area: number, delta: number) => {
       this.arm(x * design.long, y, 0, at);
@@ -642,11 +747,11 @@ export class Boat {
     this.aw.angle = Math.atan2(-rel.dot(r), -rel.dot(f));
     let tipping = 0;
     for (const [sail, name] of [[this.main, 'main'], [this.jib, 'jib']] as const) {
-      const set = parts.rig.health === 0 ? 0 : sail.reefs[sail.reef];
+      const set = parts.rig.health === 0 ? 0 : sail.up;
       const torn = parts[name].health === 0;
       const area = sail.area * set * (torn ? 0.12 : 1);
       parts[name].load = 0;
-      this.arm(sail.x, 1.8 + (sail.y - 1.8) * Math.sqrt(sail.reefs[sail.reef]), 0, at);
+      this.arm(sail.x, 1.8 + (sail.y - 1.8) * Math.sqrt(sail.up), 0, at);
       const height = pos.y + at.y;
       rel.copy(wind).multiplyScalar((clamp(height, 1, 15) / 10) ** 0.11).sub(vel).sub(tmp.crossVectors(omW, at));
       const wx = rel.dot(f), wz = rel.dot(r);
@@ -672,10 +777,11 @@ export class Boat {
         const shock = (V / 15) ** 2 * set * (sail.sheet / sail.max) ** 2 * 0.6;
         if (shock > 0.1) {
           this.note(`Crash gybe in ${kn()}`);
+          for (const h of this.crew) if (h.job === 'main' && this.luck() < shock * 1.5) this.fall(h); // the boom clears the cabin top
           this.damage('rig', shock, () => 'Mast came down in the gybe');
         }
       }
-      const blanket = sail === this.jib && this.main.reef < 3 ? 1 - 0.6 * smoothstep(140 * DEG, 165 * DEG, Math.abs(sail.free)) : 1;
+      const blanket = sail === this.jib && this.main.up > 0 ? 1 - 0.6 * smoothstep(140 * DEG, 165 * DEG, Math.abs(sail.free)) : 1;
       const o = foil(wx, wz, sail.angle, 0.5 * AIR * area * blanket, SAIL);
       this.pushBody(o.x, o.z, at);
       const force = Math.hypot(o.x, o.z);

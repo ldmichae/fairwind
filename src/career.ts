@@ -13,12 +13,18 @@ export const PATCH: Record<PartName, number> = { main: 0.15, jib: 0.15, rig: 0.1
 export const EXCESS = 400; // what the insurer leaves you to pay after a sinking
 export const TOW = 80;
 export const DUES = 1; // an hour in harbour
+export const WAGE = 2; // for each deckhand, a minute of play at sea
+export const HAND = 80; // kg
+export const GRIEF = { pay: 150, rep: 12 }; // for each deckhand lost: what the family gets, and what it does to your name
+/** Bunks for deckhands. */
+export const bunks = (b: Spec) => (b.length < 8 ? 1 : b.length < 12 ? 2 : 3);
 
 /** One career. The seed, clock and trips so far fix the weather and the contracts, so reloading the page cannot reroll them. */
 export type Career = { version: 1; seed: number;
   clock: number; // seconds of play since midnight on day 1
   trips: number;
   money: number; port: number; parts: Record<PartName, number>; boat: Spec; rep: number;
+  crew: number; // deckhands, besides you
   gps: boolean; // whether the chart shows where you are. Chosen at the start and never changed
 };
 
@@ -45,7 +51,7 @@ export const PLANS: { title: string; about: string; spec: Spec }[] = [
 ];
 
 export const newCareer = (seed: number, boat: Spec = STOCK, gps = false): Career => ({
-  version: 1, seed, clock: MORNING, trips: 0, money: SAVINGS - price(boat), port: 0, boat, rep: 0, gps,
+  version: 1, seed, clock: MORNING, trips: 0, money: SAVINGS - price(boat), port: 0, boat, rep: 0, crew: 0, gps,
   parts: { main: 0.85, jib: 0.85, rig: 0.9, rudder: 0.9, hull: 0.96, pump: 0.8 }, // she has had previous owners
 });
 
@@ -85,7 +91,7 @@ export function board(c: Career): { weather: Weather; contracts: Contract[] } {
   const from = PORTS[c.port];
   const others = PORTS.filter((p) => p !== from).sort((a, b) => legMiles(from, a) - legMiles(from, b));
   const pick = <T>(list: readonly T[]) => list[Math.floor(rand() * list.length)];
-  const minutes = (miles: number, ease: number) => tidy((12 + miles * 18) * ease, 5) * 60;
+  const minutes = (miles: number, ease: number) => tidy((16 + miles * 18) * ease, 5) * 60;
 
   const near = legMiles(from, others[0]);
   const contracts: Contract[] = [{
@@ -140,11 +146,23 @@ function dock(c: Career, job: Job, condition: (name: PartName) => number) {
   c.clock = Math.round(c.clock + job.time) + HOUR; // an hour to tie up and unload
 }
 
+/** What the crew are owed, however the trip went. */
+export const wages = (c: Career, job: Job) => Math.round((c.crew * WAGE * job.time) / 60);
+
+/** Settle up for anyone who did not come home. */
+function mourn(c: Career, b: Boat) {
+  c.money -= GRIEF.pay * b.missing;
+  credit(c, -GRIEF.rep * b.missing);
+  c.crew -= b.missing;
+}
+
 /** Close a finished contract: pay, damage, and where you wake up tomorrow. Returns the change in crowns. */
 export function settle(c: Career, job: Job, b: Boat) {
   const sunk = job.status === 'sunk';
-  const change = sunk ? -EXCESS : job.status === 'caught' ? job.bonus - job.c.pay : job.earned + job.bonus;
-  c.money += change; // a sinking or a fine can leave you in debt, which later pay works off
+  const change = (sunk ? -EXCESS : job.status === 'caught' ? job.bonus - job.c.pay : job.earned + job.bonus) - job.fines - wages(c, job) - GRIEF.pay * b.missing;
+  c.money += change + GRIEF.pay * b.missing; // mourn() takes that part
+  mourn(c, b);
+  // a sinking or a fine can leave you in debt, which later pay works off
   const care = job.cargo >= 0.9 ? 4 : job.cargo >= 0.6 ? 2 : 0;
   credit(c, { sailing: 0, delivered: job.c.contraband ? 0 : care + (job.c.special ? 2 : 0), late: -4, ruined: -6, sunk: -10, caught: -15 }[job.status] + (job.events?.deeds ?? 0));
   if (!sunk) c.port = PORTS.indexOf(job.c.to);
@@ -155,7 +173,8 @@ export function settle(c: Career, job: Job, b: Boat) {
 }
 /** Towed back to where you started. The damage stays. */
 export function giveUp(c: Career, b: Boat, job: Job) {
-  c.money += job.bonus - TOW;
+  c.money += job.bonus - TOW - job.fines - wages(c, job);
+  mourn(c, b);
   credit(c, -4 + (job.events?.deeds ?? 0));
   dock(c, job, (name) => b.parts[name].health);
 }
@@ -180,15 +199,16 @@ export function parse(text: string | null): Career | null {
     s.boat ??= STOCK; // careers from before you could design a boat
     s.boat.length ??= STOCK.length;
     s.gps = s.gps === true;
+    s.crew ??= 0;
     s.rep ??= 0; // and before anyone had heard of you
     if (s.day > 0) { // from before there was a clock
       s.clock ??= (s.day - 1) * DAY + MORNING;
       s.trips ??= s.day;
       delete s.day;
     }
-    const whole = [s.seed, s.clock, s.trips, s.money, s.port, s.rep].every(Number.isInteger);
+    const whole = [s.seed, s.clock, s.trips, s.money, s.port, s.rep, s.crew].every(Number.isInteger);
     const parts = PARTS.every((n) => Number.isFinite(s.parts?.[n]) && s.parts[n] > 0 && s.parts[n] <= 1);
-    return s.version === 1 && whole && parts && sound(s.boat) && s.clock >= 0 && s.trips >= 0 && s.rep >= 0 && s.rep <= 100 && s.port >= 0 && s.port < PORTS.length ? s : null;
+    return s.version === 1 && whole && parts && sound(s.boat) && s.crew >= 0 && s.crew <= bunks(s.boat) && s.clock >= 0 && s.trips >= 0 && s.rep >= 0 && s.rep <= 100 && s.port >= 0 && s.port < PORTS.length ? s : null;
   } catch {
     return null;
   }

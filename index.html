@@ -88,6 +88,7 @@
   dialog time { color: #a9bcc2; min-width: 42px; font-variant-numeric: tabular-nums; }
   button { font: inherit; font-weight: 600; padding: 8px 16px; border: 0; border-radius: 4px; background: #e8a33d; color: #14242b; cursor: pointer; }
   #keys { left: 284px; top: 16px; padding: 8px 14px; }
+  button:disabled { opacity: .45; cursor: default; }
   summary { cursor: pointer; }
   #keys table { border-spacing: 0; margin-top: 8px; }
   #keys td { padding: 2px 14px 2px 0; }
@@ -104,8 +105,11 @@
     <tr><td>W / S</td><td>Mainsail in / out</td></tr>
     <tr><td>E / Q</td><td>Jib in / out</td></tr>
     <tr><td>T</td><td>Auto-trim on / off</td></tr>
-    <tr><td>1 / 2</td><td>Reef mainsail / jib</td></tr>
-    <tr><td>Space</td><td>Drop all sail</td></tr>
+    <tr><td>1 / 2</td><td>Choose mainsail / jib, then:</td></tr>
+    <tr><td>F, 1, 2, 0</td><td>Full, 1 reef, 2 reefs (mainsail only), down</td></tr>
+    <tr><td>Space</td><td>Drop all sail, or set it</td></tr>
+    <tr><td>W / S, sails down</td><td>Row ahead / astern</td></tr>
+    <tr><td>A / D, sails down</td><td>Turn with the oars</td></tr>
     <tr><td>P (hold)</td><td>Pump water out</td></tr>
     <tr><td>C, drag, wheel</td><td>Camera</td></tr>
     <tr><td>M</td><td>Large chart on / off</td></tr>
@@ -125,6 +129,7 @@
     <dt>Wind</dt><dd id="job-wind"></dd>
     <dt>Waves</dt><dd id="job-sea"></dd>
     <dt class="fix">Tide</dt><dd class="fix" id="job-tide"></dd>
+    <dt id="job-wages-label">Wages</dt><dd id="job-wages"></dd>
     <dt>Pays</dt><dd id="job-pay"></dd>
   </dl>
 </section>
@@ -176,7 +181,7 @@
     <section>
       <h2>Work</h2>
       <ul id="offers"></ul>
-      <p class="quiet">Arrive between the orange buoys off the quay, below 2.5 knots. The large chart (M) gives depths in metres. The darker the blue the shallower, and red crosses are rocks. Not all of them are buoyed. Keep a lookout, because nobody will warn you of squalls, ships or anyone in trouble: red flares mean a yacht needs taking off, so stop beside her. A grey launch is the patrol, which only cares about contraband. Out there an hour goes by every two and a half minutes, so 55 minutes of sailing is 22 hours by the clock.</p>
+      <p class="quiet">Arrive between the orange buoys off the quay, below 2.5 knots. Moored ships and working boats lie in the way, and the harbour master fines you for hitting any of them or the quay. Drop sail with Space and row with W and S. Taking in sail is slow work, one sail at a time if you are alone, and slower in wind and waves or while the sail is pulling, so start early. The large chart (M) gives depths in metres. The darker the blue the shallower, and red crosses are rocks. Not all of them are buoyed. Keep a lookout, because nobody will warn you of squalls, ships or anyone in trouble: red flares mean a yacht needs taking off, so stop beside her. A grey launch is the patrol, which only cares about contraband. Out there an hour goes by every two and a half minutes, so 55 minutes of sailing is 22 hours by the clock.</p>
     </section>
     <section>
       <h2>Weather</h2>
@@ -184,6 +189,10 @@
       <p class="quiet" id="outlook"></p>
       <h2 id="boat-name"></h2>
       <ul id="yard"></ul>
+      <h2>Crew</h2>
+      <p class="quiet" id="hands"></p>
+      <p class="quiet">Alone, you do one thing at a time, and nobody steers while you are at the sails or the pump. With deckhands you keep the tiller and they do the work, quicker the more there are. People on deck can be thrown overboard when the boat leans past 30° or takes heavy water, so reef early.</p>
+      <p><button id="hire">Hire a deckhand</button><button id="dismiss">Let one go</button></p>
     </section>
   </div>
   <footer><button id="wait" class="plain"></button><button id="sleep" class="plain"></button><button id="free" class="plain">Just sail</button><button id="anew" class="plain">New career</button></footer>

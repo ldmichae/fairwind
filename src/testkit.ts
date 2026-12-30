@@ -1,6 +1,7 @@
 import type { Weather } from './almanac.ts';
 import { type Contract, Job, depart } from './job.ts';
-import { Boat, DEG, DT, Env, helm, wrap } from './sim.ts';
+import { Harbour } from './harbour.ts';
+import { Boat, DEG, DT, Env, KN, MAX_RUDDER, helm, wrap } from './sim.ts';
 import { BERTH, type Port, WORLD, seabed } from './world.ts';
 
 export function run(b: Boat, e: Env, seconds: number, steer?: number, each?: () => void) {
@@ -81,11 +82,42 @@ export function skipper(job: Job, boat: Boat, env: Env) {
       course = env.windFrom + tack * 50 * DEG;
     } else tack = Math.sign(off);
     boat.rudder = helm(boat, course);
+    boat.steering = Math.abs(wrap(course - boat.heading)) > 20 * DEG; // the sails can wait
     boat.pumping = boat.flood > 0.05;
     env.update(DT, boat.pos.x, boat.pos.z);
     boat.step(DT, env);
     job.update(DT, boat, env);
   }
+}
+
+export const furl = (b: Boat) => { b.main.reef = 3; b.jib.reef = 2; return b; };
+/** Row in from the sea along the clear way, waiting for working boats to cross. */
+export function rowIn(p: Port, seed: number, wind: number, from: number, hands = 1) {
+  const h = new Harbour(seed), e = new Env({ windKn: wind, windFrom: from }), b = furl(new Boat(p.out + Math.PI));
+  b.hands = hands;
+  e.seabed = seabed;
+  Object.assign(b.pos, { x: p.x + p.ux * 325, z: p.z + p.uz * 325 });
+  h.update(0, b);
+  const way = h.way.toReversed();
+  let fines = 0, time = 0, last = { x: b.pos.x, z: b.pos.z };
+  const hits: string[] = [];
+  for (; time < 900 && Math.hypot(p.x - b.pos.x, p.z - b.pos.z) > BERTH - 5; time += DT) {
+    if (way.length > 1 && Math.hypot(way[0].x - b.pos.x, way[0].z - b.pos.z) < 8) last = way.shift()!;
+    // Hold the line between marks, or the wind sets you onto the moorings.
+    const lx = way[0].x - last.x, lz = way[0].z - last.z, long = Math.hypot(lx, lz) || 1, on = Math.min(long, Math.max(0, ((b.pos.x - last.x) * lx + (b.pos.z - last.z) * lz) / long) + 14) / long;
+    const want = Math.atan2(last.x + lx * on - b.pos.x, b.pos.z - last.z - lz * on);
+    // Go on, stop or back off: the first that keeps clear of the working boats for the next 20 seconds, or else the best of them.
+    const room = (v: number) => Math.min(...h.craft.filter((c) => c.kn).flatMap((c) => [0, 4, 8, 12, 16, 20].map((s) =>
+      Math.hypot(c.x + c.kn * KN * s * Math.sin(c.heading) - b.pos.x - b.f.x * v * s, c.z - c.kn * KN * s * Math.cos(c.heading) - b.pos.z - b.f.z * v * s))));
+    const plans = [1.4, 0, -1], v = plans.find((p) => room(p) > 16) ?? plans.reduce((a, p) => (room(p) > room(a) ? p : a));
+    b.rudder = helm(b, want);
+    b.oars = { ahead: v < 1 ? Math.max(-1, Math.min(1, (v - b.speed) * 3)) : Math.abs(wrap(want - b.heading)) > 25 * DEG ? 0 : 1, turn: b.rudder / MAX_RUDDER };
+    e.update(DT, b.pos.x, b.pos.z);
+    b.step(DT, e);
+    const bump = h.update(DT, b);
+    if (bump) { fines += bump.fine; hits.push(bump.what); }
+  }
+  return { fines, time, hits };
 }
 
 /** One day's wind on its own, with no night, fog or tide. */

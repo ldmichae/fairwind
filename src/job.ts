@@ -26,6 +26,7 @@ export class Job {
   time = 0;
   cargo = 1; // condition of the goods, or goodwill of the passengers, 1 to 0
   status: 'sailing' | 'delivered' | 'sunk' | 'late' | 'ruined' | 'caught' = 'sailing';
+  fines = 0; // crowns owed for what you hit in harbour
   private alongside = 0;
 
   events?: Events;
