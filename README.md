@@ -2,6 +2,8 @@
 
 Carry cargo and passengers between ports under sail. The sea and the wind are simulated, and so is what they do to your boat.
 
+Play it at https://ldmichae.github.io/fairwind/. Every push to `main` is built and put there.
+
     npm install
     npm run dev     # play at http://localhost:5173
     npm test        # physics checks, no browser needed
