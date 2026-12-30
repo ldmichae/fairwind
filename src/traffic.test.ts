@@ -50,6 +50,40 @@ test('she sounds her horn, and a collision wrecks what a touch only bruises', ()
   assert.ok(slow.hull > 0.9, JSON.stringify(slow));
 });
 
+/** A patrol 500 m to the west in open water, and a boat that lies still or is moved by `sail`. */
+const hunted = (contraband: boolean, seconds: number, sail?: (b: Boat, tr: Traffic, t: number) => void, dark = 0) => {
+  const tr = new Traffic(() => 0.99), b = new Boat(), e = sea();
+  e.dark = dark;
+  b.pos.set(3000, 0, 300);
+  tr.ships.push({ ...vessel(2500, 300, 0), kind: 'patrol', long: 16, wide: 5 });
+  let chased = false;
+  for (let t = 0; t < seconds && !tr.caught; t += 0.1) {
+    sail?.(b, tr, t);
+    tr.update(0.1, 0, b, e, contraband);
+    chased ||= tr.chase;
+  }
+  return { chased, tr, hull: b.parts.hull.health };
+};
+
+test('a patrol stops contraband without ramming you, and ignores honest cargo', () => {
+  const smuggler = hunted(true, 300);
+  assert.deepEqual([smuggler.chased, smuggler.tr.caught, smuggler.hull], [true, true, 1]);
+  const honest = hunted(false, 300);
+  assert.deepEqual([honest.chased, honest.tr.caught], [false, false]);
+  assert.equal(hunted(true, 15, undefined, 1).chased, false, 'too dark to see you from there');
+});
+
+test('a patrol gives up when it loses sight of you, and when the chase goes on too long', () => {
+  const hidden = hunted(true, 90, (b, tr) => { if (tr.chase) b.pos.x = 5000; });
+  assert.deepEqual([hidden.chased, hidden.tr.chase, hidden.tr.caught], [true, false, false]);
+  let since = 0;
+  const outrun = hunted(true, 265, (b, tr) => {
+    const p = tr.ships.find((s) => s.kind === 'patrol')!;
+    if (tr.chase) { since += 0.1; p.x = b.pos.x - 400; p.z = b.pos.z; } // held at a distance
+  });
+  assert.ok(outrun.chased && !outrun.tr.chase && !outrun.tr.caught && since > 235 && since < 245, `${since} s`);
+});
+
 test('risk tells a near miss from a hit, and what has passed from what is coming', () => {
   const b = new Boat(0), e = sea();
   assert.ok(risk(vessel(-500, 0, 90), b, e).near < 1 && risk(vessel(-500, 200, 90), b, e).near > 190);

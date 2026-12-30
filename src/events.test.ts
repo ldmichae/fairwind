@@ -100,9 +100,10 @@ test('the tide carries a drifting boat, runs harder off headlands and is slack a
 
 test('reputation opens better work, and is lost faster than it is won', () => {
   const c = newCareer(6);
-  assert.equal(board(c).contracts.length, 3);
+  const honest = () => board(c).contracts.filter((k) => !k.contraband);
+  assert.equal(honest().length, 3);
   c.rep = 70;
-  assert.deepEqual(board(c).contracts.slice(3).map((k) => k.special), ['Urgent', 'Delicate', 'Important']);
+  assert.deepEqual(honest().slice(3).map((k) => k.special), ['Urgent', 'Delicate', 'Important']);
   assert.equal(rank(34).name, 'Known');
   const { job, boat } = trip();
   giveUp(c, boat, job);

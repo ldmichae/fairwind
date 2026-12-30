@@ -67,7 +67,8 @@ const menu = $('menu') as HTMLDialogElement; // Esc closes it too, which the bro
 $('resume').addEventListener('click', () => menu.close());
 $('quit').addEventListener('click', () => {
   menu.close();
-  if (job) {
+  if (job?.chased) job.status = 'caught'; // no slipping away through the menu
+  else if (job) {
     const found = job.bonus;
     giveUp(career, boat, job);
     enterPort(`You gave up the contract and paid ${TOW} crowns for a tow back to ${PORTS[career.port].name}.${found ? ` What you did on the way still earned ${crowns(found)}.` : ''}`);
@@ -253,7 +254,10 @@ const press: Record<string, () => void> = {
   Escape: () => {
     if ($('chart').classList.contains('big')) return press.KeyM();
     held.clear();
-    $('menu-text').textContent = job
+    ($('restart') as HTMLButtonElement).disabled = !!job?.chased;
+    $('menu-text').textContent = job?.chased
+      ? `The patrol is after you, so you cannot restart. Giving up means being caught: they take the cargo and fine you ${crowns(job.c.pay)}.`
+      : job
       ? `Restart sails this contract again from port, undoing any damage. Giving up costs ${TOW} crowns for a tow and some of your reputation, and the damage stays.`
       : 'Restart puts you back at the quay. Nothing you break while just sailing counts.';
     $('quit').textContent = job ? 'Give up' : 'Back to port';
@@ -364,7 +368,7 @@ function showPort() {
     const take = el('button', 'Take it');
     take.setAttribute('aria-label', `Take ${c.goods} to ${c.to.name}`);
     take.addEventListener('click', () => { begin(c, weather); brief.close(); });
-    const care = c.passengers ? `Keep the boat under ${steady(c)}° of heel.` : c.fragile > 1 ? 'Fragile.' : '';
+    const care = c.contraband ? `If a patrol catches you, you lose the cargo and pay a fine of ${crowns(c.pay)}.` : c.passengers ? `Keep the boat under ${steady(c)}° of heel.` : c.fragile > 1 ? 'Fragile.' : '';
     return el('li', '', el('div', '',
       el('strong', `${c.special ? `${c.special}: ` : ''}${c.goods} to ${c.to.name}`),
       el('span', `${crowns(c.pay)}, ${miles(legMiles(c.from, c.to))}, within ${c.limit / 60} min, by ${when(career.clock + c.limit)}. ${care}`)), take);
@@ -462,6 +466,7 @@ function showEnd() {
       sailing: ['', ''],
       sunk: [c.passengers ? 'Lost at sea' : 'Lost with all cargo', `${why} ${c.passengers ? 'Everyone got off in the raft. ' : ''}The insurer finds you another boat, no better than the last, and leaves you ${EXCESS} crowns to pay.`],
       delivered: [`${c.goods}, delivered`, `${crowns(job.earned)} for ${c.passengers ? `passengers at ${state}% goodwill` : `cargo in ${state}% condition`}, with ${clock(job.limit - job.time)} to spare.`],
+      caught: ['Caught by the patrol', `They found the contraband, took it, and fined you ${crowns(c.pay)}. They brought you in to ${c.to.name}. ${upkeep}`],
       late: ['Too late', `Nobody was still waiting in ${c.to.name}, so there is no pay. ${upkeep}`],
       ruined: c.passengers
         ? ['They want to get off', `Your passengers had enough and will not pay. They mind leaning past ${steady(c)}°, so reef early and ease the sheets. You put in at ${c.to.name}. ${upkeep}`]
@@ -489,6 +494,7 @@ function hint(): string {
   if (heel > 70) return 'Knocked down. Hang on.';
   if (boat.aground > 0 && boat.vel.length() < 0.5) return 'Aground. Try turning the sails to the wind to pull off, or press Esc to give up.';
   if (boat.flood > 0.15 && !boat.pumping) return `${(boat.flood * 1000).toFixed(0)} litres aboard. Hold P to pump.`;
+  if (job?.chased) return 'The patrol is after you. Get out of sight, cross water too shallow for it, or outlast it.';
   if (boat.parts.rig.health === 0) return 'The mast is gone. You are adrift. Press Esc to give up.';
   for (const name of ['main', 'jib', 'rig'] as const)
     if (strain[name] > 1 && boat.parts[name].health > 0) return `${PART_LABEL[name]} is overloaded. Reef, or ease the sheets.`;

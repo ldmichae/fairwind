@@ -40,10 +40,10 @@ function flotsam() {
   return g;
 }
 
-const LIVERY = { ferry: [0xf0eee6, 0x23577a], coaster: [0x7c2f27, 0xd9cfb4], trawler: [0x2f6b57, 0xe8e2d2] };
+const LIVERY = { ferry: [0xf0eee6, 0x23577a], coaster: [0x7c2f27, 0xd9cfb4], trawler: [0x2f6b57, 0xe8e2d2], patrol: [0x7d8a91, 0xeef1f1] };
 /** Bow towards +x, waterline at 0. */
 function ship(s: Vessel) {
-  const g = new THREE.Group(), [paint, house] = LIVERY[s.kind].map(mat), high = s.kind === 'trawler' ? 1.8 : 3.6, L = s.long, B = s.wide;
+  const g = new THREE.Group(), [paint, house] = LIVERY[s.kind].map(mat), small = s.long < 20, high = small ? 1.8 : 3.6, L = s.long, B = s.wide;
   const plan = new THREE.Shape([[-0.5, -0.42], [0.22, -0.5], [0.5, 0], [0.22, 0.5], [-0.5, 0.42]].map(([x, y]) => new THREE.Vector2(x * L, y * B)));
   const hull = new THREE.Mesh(new THREE.ExtrudeGeometry(plan, { depth: high + 2, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, -2, 0), paint);
   const block = (l: number, h: number, w: number, x: number, y: number, m: THREE.Material) => {
@@ -57,7 +57,7 @@ function ship(s: Vessel) {
     block(0.4, 2.6, 0.7, -0.04, high + 3, paint);
     block(0.08, 4, 0.25, -0.2, high + 5.6, house);
   } else {
-    block(0.16, s.kind === 'trawler' ? 3 : 7, 0.7, s.kind === 'trawler' ? 0.12 : -0.36, high, house);
+    block(s.kind === 'patrol' ? 0.36 : 0.16, small ? 3 : 7, 0.7, s.kind === 'patrol' ? 0 : small ? 0.12 : -0.36, high, house);
     if (s.kind === 'coaster') block(0.56, 1.2, 0.7, 0.03, high, mat(0x5a6a62));
     else block(0.02, 6, 0.06, -0.3, high, mat(0x3a3a3a));
   }
@@ -181,11 +181,12 @@ export class Sights {
     // Two white masthead lights, and a red or green one on each side that shows only from there: how to tell her heading by night.
     for (let i = 0; i < FLEET; i++) {
       const s = ships[i], fx = s ? Math.sin(s.heading) : 0, fz = s ? -Math.cos(s.heading) : 0;
-      const from = s ? wrap(Math.atan2(eye.x - s.x, s.z - eye.z) - s.heading) / DEG : 0, small = s?.kind === 'trawler';
+      const from = s ? wrap(Math.atan2(eye.x - s.x, s.z - eye.z) - s.heading) / DEG : 0, small = s?.long < 20;
       const lamp = (n: number, along: number, side: number, y: number, on: boolean, c: readonly [number, number, number]) =>
         put(this.lamps, i * LAMPS + n, s ? s.x + fx * along * s.long - fz * side * s.wide : 0, small ? y * 0.6 : y, s ? s.z + fz * along * s.long + fx * side * s.wide : 0, s && on ? need : 0, c);
       lamp(0, 0.3, 0, 9, Math.abs(from) < 112, [1, 1, 0.9]);
-      lamp(1, -0.3, 0, 13, small || Math.abs(from) < 112, [1, 1, 0.9]);
+      // A patrol giving chase flashes blue there instead.
+      lamp(1, -0.3, 0, 13, s?.chasing ? time % 0.6 < 0.3 : small || Math.abs(from) < 112, s?.chasing ? [0.2, 0.4, 1] : [1, 1, 0.9]);
       lamp(2, 0.1, -0.5, 6, from <= 1 && from > -112, [1, 0.1, 0.06]);
       lamp(3, 0.1, 0.5, 6, from >= -1 && from < 112, [0.1, 1, 0.3]);
     }

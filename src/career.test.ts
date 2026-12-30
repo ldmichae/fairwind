@@ -16,10 +16,14 @@ const finished = (status: Job['status'], cargo = 1) => {
 
 const morning = (day: number) => (day - 1) * DAY + MORNING;
 
-test('every port, every day, offers three sane contracts and an easy one first', () => {
+test('every port, every day, offers three sane contracts and an easy one first, and sometimes contraband', () => {
+  let shady = 0, days = 0;
   for (let port = 0; port < PORTS.length; port++)
     for (let day = 1; day < 40; day++) {
-      const { contracts } = board({ ...newCareer(day * 7), clock: morning(day) + (day % 5) * 700, port });
+      const all = board({ ...newCareer(day * 7), clock: morning(day) + (day % 5) * 700, port }).contracts, contracts = all.filter((k) => !k.contraband);
+      days++;
+      shady += all.length - contracts.length;
+      for (const k of all) if (k.contraband) assert.ok(k.to !== k.from && k.pay > contracts[0].pay && k.pay < 3500, JSON.stringify(k));
       assert.equal(contracts.length, 3);
       for (const k of contracts) {
         assert.ok(k.from === PORTS[port] && k.to !== k.from && k.pay > 80 && k.pay < 1800 && k.limit >= 30 * 60, JSON.stringify(k));
@@ -27,6 +31,7 @@ test('every port, every day, offers three sane contracts and an easy one first',
       }
       assert.notEqual(contracts[1].to, contracts[2].to);
     }
+  assert.ok(shady > days / 5 && shady < days / 2, `${shady} in ${days}`);
 });
 
 test('reloading does not change the offers, a new day does, a few hours change only the pay', () => {
@@ -64,6 +69,18 @@ test('sinking costs the excess, even into debt, and you keep a usable boat', () 
   wait(c, HOUR);
   assert.equal(c.money, 250 - EXCESS, 'waiting is free when broke');
   assert.ok(parse(JSON.stringify(c)), 'a debt can be saved');
+});
+
+test('being caught costs the cargo, a fine as big as the pay, and your name', () => {
+  const { c, job, boat } = finished('caught');
+  job.c = { ...job.c, contraband: true };
+  c.rep = 20;
+  assert.equal(settle(c, job, boat), -job.c.pay);
+  assert.deepEqual([c.money, c.rep, c.port], [250 - job.c.pay, 5, PORTS.indexOf(job.c.to)]);
+  assert.ok(parse(JSON.stringify(c)), 'a fine you cannot pay can be saved');
+  job.status = 'delivered';
+  assert.equal(settle(c, job, boat), job.c.pay);
+  assert.equal(c.rep, 5, 'nobody hears about it');
 });
 
 test('broken gear comes home patched, never missing', () => {

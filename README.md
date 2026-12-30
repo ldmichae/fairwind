@@ -15,7 +15,7 @@ Carry cargo and passengers between ports under sail. The sea and the wind are si
 - `src/almanac.ts`: the clock, and the wind, forecast, daylight, fog and tide that follow it.
 - `src/job.ts`: the contract and how it ends.
 - `src/events.ts`: squalls, salvage and distress calls along the way. `src/sights.ts` draws them, and the lights at night.
-- `src/traffic.ts`: ferries, coasters and trawlers.
+- `src/traffic.ts`: ferries, coasters, trawlers and the patrol.
 - `src/sound.ts`: wind, water, sails and rigging, all synthesised.
 - `src/career.ts`: money, reputation, repairs, the contracts on offer and the saved game (browser local storage).
 - `src/land.ts`, `src/chart.ts`: the islands you see and the chart.
@@ -44,7 +44,12 @@ Carry cargo and passengers between ports under sail. The sea and the wind are si
 - **Something every three minutes or so.** A squall to dodge or reef for, salvage to pick up, or a yacht to rescue, all optional detours against the clock. Nothing announces them, on screen or on the chart: keeping a lookout is the skipper's job. A squall is a grey column of rain, a yacht in trouble sends up red flares, and salvage flies an orange flag.
 - **Navigation is part of the game.** By default the chart never shows where you are, and nothing else on screen gives it away: you have a compass, a log, a clock and landmarks. Showing your position is a choice made once, when a career starts.
 - **The bottom is there to be read.** Banks, gaps and lone unmarked rocks lie across most of the direct lines. The chart's figures are the shallowest water nearby and there is no rise of tide, so what it says can be trusted.
-- **Traffic never gives way.** Not what the rule book says, but more fun. Ships carry proper lights at night.
+- **Traffic never gives way**, apart from the patrol when it is chasing you. Not what the rule book says, but more fun. Ships carry proper lights at night.
+- **Contraband** is offered about one day in three and pays 2.5 times the usual rate. A patrol launch crosses most trips and ignores honest cargo.
+  - It needs 20 seconds with you in view to notice you. It sees 800 m on a clear day, much less in the dark or fog, and not through islands.
+  - It is faster than you, so you escape by staying out of sight for 45 seconds, putting a bank too shallow for it in between, or lasting four minutes until it gives up.
+  - Being caught costs the cargo, a fine equal to the pay, and 15 reputation. During a chase you cannot restart, and giving up counts as being caught.
+  - It pays only if you are caught on fewer than about three trips in ten. In simulated daytime trips, boats that ignored the patrol were caught nearly half the time, and those that ran for the shallows about one time in seven.
 - **Reputation** opens better-paid work and falls faster than it rises.
 - **The ocean lies to the south-west.** Wind from there raises seas about twice as high as from anywhere else, and the islands shelter the water to their north-east. The forecast gives the wave height, and rough trips pay more. About one day in ten brings a storm, with seas of 5 to 6 m: well paid, forecast a day ahead, and usually worth waiting out. A deep, heavily ballasted boat is more likely to survive one, because it stays upright and its planking is thicker.
 - **Tide** is a stream only, with no rise and fall. It bends round the islands and turns about every 15 minutes of play, which is a real tide's six hours by the clock.

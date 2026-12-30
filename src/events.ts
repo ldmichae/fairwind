@@ -41,8 +41,10 @@ export class Events {
     this.newsAt = t;
   }
 
-  update(dt: number, t: number, b: Boat, env: Env, dest: { x: number; z: number }) {
-    this.traffic.update(dt, t, b, env);
+  update(dt: number, t: number, b: Boat, env: Env, dest: { x: number; z: number }, contraband = false) {
+    const chased = this.traffic.chase;
+    this.traffic.update(dt, t, b, env, contraband);
+    if (this.traffic.chase !== chased) this.say(t, chased ? 'The patrol launch has given up the chase.' : 'The patrol launch has seen you and is coming to search the boat.');
     const away = Math.hypot(dest.x - b.pos.x, dest.z - b.pos.z);
     // Leave people in peace for the approach.
     if (t > this.next && away > 900 && !b.sunk) {

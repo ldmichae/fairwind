@@ -68,9 +68,10 @@ const SPECIAL = [
   { at: 35, special: 'Delicate', ease: 1, extra: 2, load: { goods: 'A grand piano', kg: 600, fragile: 2.6, passengers: false } },
   { at: 65, special: 'Important', ease: 0.85, extra: 2.6, load: { goods: 'The governor', kg: 300, fragile: 1.8, passengers: true } },
 ];
+const CONTRABAND = ['Unmarked crates', 'Barrels, contents unstated', 'Something under a tarpaulin'];
 const tidy = (x: number, step: number) => Math.round(x / step) * step;
 
-/** The weather from now on, and three contracts, which stay until midnight. The first is always poor, easy and hard to spoil, so nobody is ever stuck. */
+/** The weather from now on, and at least three contracts, which stay until midnight. The first is always poor, easy and hard to spoil, so nobody is ever stuck. */
 export function board(c: Career): { weather: Weather; contracts: Contract[] } {
   const day = Math.floor(c.clock / DAY), rand = dice(c.seed * 1009 + c.trips * 331 + day * 7);
   const weather = weatherFrom(c.seed, c.clock);
@@ -101,6 +102,14 @@ export function board(c: Career): { weather: Weather; contracts: Contract[] } {
     if (c.rep < at) break;
     const to = others[Math.floor(sky() * others.length)], miles = legMiles(from, to);
     contracts.push({ from, to, ...load, special, pay: tidy((60 + 105 * miles) * extra * rough * blind, 5), limit: minutes(miles, ease) });
+  }
+  const shady = dice(c.seed * 5003 + c.trips * 331 + day * 7);
+  if (shady() < 1 / 3) {
+    const to = others[Math.floor(shady() * others.length)], miles = legMiles(from, to);
+    contracts.push({
+      from, to, goods: CONTRABAND[Math.floor(shady() * CONTRABAND.length)], kg: 500, fragile: 1, passengers: false, special: 'No questions asked', contraband: true,
+      pay: tidy((60 + 105 * miles) * 2.5 * rough * blind, 5), limit: minutes(miles, 1),
+    });
   }
   return { weather, contracts };
 }
@@ -134,10 +143,10 @@ function dock(c: Career, job: Job, condition: (name: PartName) => number) {
 /** Close a finished contract: pay, damage, and where you wake up tomorrow. Returns the change in crowns. */
 export function settle(c: Career, job: Job, b: Boat) {
   const sunk = job.status === 'sunk';
-  const change = sunk ? -EXCESS : job.earned + job.bonus;
-  c.money += change; // a sinking can leave you in debt, which later pay works off
+  const change = sunk ? -EXCESS : job.status === 'caught' ? job.bonus - job.c.pay : job.earned + job.bonus;
+  c.money += change; // a sinking or a fine can leave you in debt, which later pay works off
   const care = job.cargo >= 0.9 ? 4 : job.cargo >= 0.6 ? 2 : 0;
-  credit(c, { sailing: 0, delivered: care + (job.c.special ? 2 : 0), late: -4, ruined: -6, sunk: -10 }[job.status] + (job.events?.deeds ?? 0));
+  credit(c, { sailing: 0, delivered: job.c.contraband ? 0 : care + (job.c.special ? 2 : 0), late: -4, ruined: -6, sunk: -10, caught: -15 }[job.status] + (job.events?.deeds ?? 0));
   if (!sunk) c.port = PORTS.indexOf(job.c.to);
   // The replacement is never better than the boat you lost, or sinking would be the cheap way to refit.
   dock(c, job, (name) => (sunk ? Math.min(0.7, c.parts[name]) : b.parts[name].health));
