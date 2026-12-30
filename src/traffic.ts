@@ -1,8 +1,9 @@
 // Other vessels. They hold their course and leave the avoiding to you, except a patrol after contraband. No rendering.
+import { Vector3 } from 'three';
 import { type Boat, DEG, type Env, KN, wrap } from './sim.ts';
 import { PORTS, seabed } from './world.ts';
 
-export type Vessel = { kind: 'ferry' | 'coaster' | 'trawler' | 'patrol'; x: number; z: number; heading: number; kn: number; long: number; wide: number; horn: number; chasing?: boolean };
+export type Vessel = { kind: 'ferry' | 'coaster' | 'trawler' | 'patrol' | 'barge' | 'yacht'; x: number; z: number; heading: number; kn: number; long: number; wide: number; horn: number; chasing?: boolean; paint?: number };
 const KINDS = {
   ferry: { kn: 13, long: 44, wide: 11 },
   coaster: { kn: 9, long: 60, wide: 10 },
@@ -71,7 +72,8 @@ export class Traffic {
         s.horn = 25;
         this.horns++;
       }
-      this.touch(s, b, env);
+      const hit = contact(s, b, s.kn * KN * Math.sin(s.heading) + env.cx, -s.kn * KN * Math.cos(s.heading) + env.cz, this.bruised > 0 ? null : `Hit by a ${s.kind}`);
+      if (hit !== null) this.bruised = 3;
       return Math.hypot(s.x - b.pos.x, s.z - b.pos.z) < 3200 && seabed.ground(s.x, s.z) < -3;
     });
   }
@@ -99,7 +101,7 @@ export class Traffic {
   }
 
   /** One that will pass close to where you are heading, coming out of the distance. */
-  private send(b: Boat, kind: Vessel['kind']) {
+  private send(b: Boat, kind: keyof typeof KINDS) {
     const { kn, long, wide } = KINDS[kind];
     for (let n = 0; n < 30; n++) {
       const away = (kind === 'trawler' ? 700 : 1700) + this.rand() * 400, from = this.rand() * 2 * Math.PI, soon = away / (kn * KN);
@@ -115,22 +117,41 @@ export class Traffic {
     }
   }
 
-  private touch(s: Vessel, b: Boat, env: Env) {
-    const sin = Math.sin(s.heading), cos = Math.cos(s.heading), half = b.design.spec.beam / 2;
-    for (const at of [0.46, 0, -0.46]) {
-      const dx = b.pos.x + b.f.x * at * b.design.spec.length - s.x, dz = b.pos.z + b.f.z * at * b.design.spec.length - s.z;
-      const along = dx * sin - dz * cos, across = dx * cos + dz * sin;
-      const inX = s.long / 2 + 0.5 - Math.abs(along), inZ = s.wide / 2 + half - Math.abs(across);
-      if (inX <= 0 || inZ <= 0) continue;
-      // Out by the nearest way: over the end or off the side.
-      const end = inX < inZ, sign = Math.sign(end ? along : across) || 1;
-      const nx = (end ? sin : cos) * sign, nz = (end ? -cos : sin) * sign, depth = Math.min(inX, inZ);
-      const vx = s.kn * KN * sin + env.cx, vz = -s.kn * KN * cos + env.cz;
-      b.shove(nx, nz, depth, vx, vz, this.bruised > 0 ? null : `Hit by a ${s.kind}`);
-      this.bruised = 3;
-      return;
-    }
+}
+
+/** Half the deck plan of a ship, from stern to stem, as fractions of her half length and half width: much what `ships.ts` draws. */
+const PLAN = [-1, -0.5, 0, 0.25, 0.5, 0.7, 0.85, 0.95, 1].map((t) => [t, t < 0 ? 1 - 0.22 * t * t : 1 - t ** 3.2]);
+const SHIP = [...PLAN, ...PLAN.toReversed().map(([t, w]) => [t, -w])], BLOCK = [[-1, 1], [1, 1], [1, -1], [-1, -1]];
+/** Where along your own boat to look, in her 10 m lines. */
+const STATIONS = [-4.8, -3.2, -1.6, 0, 1.6, 3.2, 4.8];
+const spot = new Vector3();
+
+/** Push the boat clear of a hull moving at (vx, vz), or of a plain block if it has no `kind`. Returns how fast they met, m/s, or null if they are not touching. */
+export function contact(s: Pick<Vessel, 'x' | 'z' | 'heading' | 'long' | 'wide'> & { kind?: Vessel['kind'] }, b: Boat, vx: number, vz: number, what: string | null) {
+  const sin = Math.sin(s.heading), cos = Math.cos(s.heading), L = s.long / 2, W = s.wide / 2, plan = s.kind ? SHIP : BLOCK;
+  let deepest = 0, na = 0, nc = 0;
+  for (const x of STATIONS) {
+    const r = b.design.halfBeam(x), end = b.design.spec.length / 2 - r; // no further than the hull goes
+    b.arm(Math.min(end, Math.max(-end, x * b.design.long)), 0, 0, spot).add(b.pos);
+    const dx = spot.x - s.x, dz = spot.z - s.z, along = dx * sin - dz * cos, across = dx * cos + dz * sin;
+    if (Math.abs(along) > L + r || Math.abs(across) > W + r) continue;
+    // The nearest point of her side, and whether we are already inside it
+    let least = Infinity, pa = 0, pc = 0, inside = false;
+    plan.forEach(([t, w], i) => {
+      const [t2, w2] = plan[(i + 1) % plan.length], a1 = t * L, c1 = w * W, ea = t2 * L - a1, ec = w2 * W - c1;
+      const k = Math.min(1, Math.max(0, ((along - a1) * ea + (across - c1) * ec) / (ea * ea + ec * ec || 1)));
+      const a = along - a1 - k * ea, c = across - c1 - k * ec, d = Math.hypot(a, c);
+      if (d < least) { least = d; pa = a; pc = c; }
+      if (c1 > across !== c1 + ec > across && along < a1 + (ea * (across - c1)) / ec) inside = !inside;
+    });
+    const depth = inside ? r + least : r - least;
+    if (depth <= deepest) continue;
+    deepest = depth;
+    const out = (inside ? -1 : 1) / (least || 1);
+    na = least ? pa * out : 0;
+    nc = least ? pc * out : 1;
   }
+  return deepest ? b.shove(na * sin + nc * cos, nc * sin - na * cos, deepest, vx, vz, what) : null;
 }
 
 /** How near a ship will pass if nobody alters course, and in how many seconds. */

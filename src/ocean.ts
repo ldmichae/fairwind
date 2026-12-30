@@ -199,6 +199,25 @@ export class Ocean {
   }
 }
 
+/** A plain sky over a dark sea, for shiny things to reflect. */
+export function skylight(renderer: THREE.WebGLRenderer) {
+  const W = 8, H = 64, px = new Float32Array(W * H * 4), c = new THREE.Color();
+  const ZENITH = new THREE.Color(0.2, 0.42, 0.68), HORIZON = new THREE.Color(0.85, 0.93, 0.95), SEA = new THREE.Color(0.03, 0.11, 0.14);
+  for (let j = 0; j < H; j++) {
+    const up = (j / (H - 1)) * 2 - 1;
+    if (up > 0) c.lerpColors(HORIZON, ZENITH, up ** 0.6);
+    else c.lerpColors(HORIZON, SEA, Math.min(1, -up * 8));
+    for (let i = 0; i < W; i++) px.set([c.r, c.g, c.b, 1], (j * W + i) * 4);
+  }
+  const map = new THREE.DataTexture(px, W, H, THREE.RGBAFormat, THREE.FloatType);
+  map.mapping = THREE.EquirectangularReflectionMapping;
+  map.needsUpdate = true;
+  const maker = new THREE.PMREMGenerator(renderer), { texture } = maker.fromEquirectangular(map);
+  maker.dispose();
+  map.dispose();
+  return texture;
+}
+
 /** Rings that widen with distance: fine beside the hull, coarse at the horizon. */
 function polarGrid() {
   const SEG = 256, pos = [0, 0, 0], idx: number[] = [];

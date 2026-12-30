@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { dice } from './almanac.ts';
 import { Boat, DEG, Env, KN } from './sim.ts';
 import { run } from './testkit.ts';
-import { Traffic, type Vessel, risk } from './traffic.ts';
+import { Traffic, type Vessel, contact, risk } from './traffic.ts';
 import { PORTS, seabed } from './world.ts';
 
 const sea = () => { const e = new Env({ windKn: 0, gust: 0 }); e.seabed = seabed; return e; };
@@ -99,4 +99,15 @@ test('most straight lines between ports cross water too shallow to trust', () =>
     if (least < 3) bad++;
   }
   assert.ok(bad >= 5, `${bad} of 10`);
+});
+
+test('hulls touch where you see them touch, not at the corners of a box', () => {
+  const ship = { ...vessel(0, 0, 0), long: 36, wide: 9 }; // bow to the north, like the boat
+  const at = (x: number, z: number, heading = 0) => { const b = new Boat(heading * DEG); b.pos.x = x; b.pos.z = z; return contact(ship, b, 0, 0, null) !== null; };
+  assert.deepEqual([at(4.5 + 1.65 + 0.3, 0), at(4.5 + 1.65 - 0.3, 0)], [false, true], 'alongside');
+  assert.deepEqual([at(0, -18 - 5 - 0.5), at(0, -18 - 5 + 0.6)], [false, true], 'nose to stern');
+  assert.equal(at(4, -18 - 3), false, 'past the corner of her bow');
+  assert.equal(at(4.5 + 5.5, 0, 270), false, 'pointing at her side, half a metre off');
+  assert.equal(at(4.5 + 4.6, 0, 270), true);
+  assert.equal(at(0, 0), true, 'right on top');
 });

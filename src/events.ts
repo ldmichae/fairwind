@@ -36,7 +36,7 @@ export class Events {
     this.traffic = new Traffic(dice(rand() * 1e9)); // its own dice, so a near miss does not change the rest of the trip
   }
 
-  private say(t: number, text: string) {
+  say(t: number, text: string) {
     this.news = text;
     this.newsAt = t;
   }
