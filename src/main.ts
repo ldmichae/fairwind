@@ -91,6 +91,8 @@ function begin(c: Contract, weather: Weather) {
   env.seaFrom = env.windFrom;
   launch();
   boat.cargo = c.kg;
+  boat.main.reef = 1;
+  boat.jib.reef = boat.jib.reefs.length - 1; // down
   for (const name of PARTS) boat.parts[name].health = career.parts[name];
 }
 /** Daylight, clear air, no tide and no squalls. */
